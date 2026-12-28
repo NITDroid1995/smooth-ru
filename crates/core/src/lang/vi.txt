@@ -25,6 +25,8 @@
 window|windows = cửa sổ
 agent waits for you|agents wait for you = tác nhân đang chờ bạn
 agent at work|agents at work = tác nhân đang làm việc
+folder|folders = thư mục
+page|pages = trang
 file|files = tệp
 item|items = mục
 character|characters = ký tự

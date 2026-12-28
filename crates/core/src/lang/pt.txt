@@ -25,6 +25,8 @@
 window|windows = janela|janelas
 agent waits for you|agents wait for you = agente espera por você|agentes esperam por você
 agent at work|agents at work = agente trabalhando|agentes trabalhando
+folder|folders = pasta|pastas
+page|pages = página|páginas
 file|files = arquivo|arquivos
 item|items = item|itens
 character|characters = caractere|caracteres

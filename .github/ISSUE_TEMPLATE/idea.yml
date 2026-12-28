@@ -1,0 +1,10 @@
+name: Идея
+description: Чего не хватает или что сделать лучше
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: Чего не хватает
+      description: Опишите, что вы хотите сделать и почему сейчас это неудобно.
+    validations:
+      required: true

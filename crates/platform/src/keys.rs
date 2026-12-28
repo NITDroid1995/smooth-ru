@@ -28,6 +28,12 @@ pub enum Key {
     Language,
     /// Ctrl+Shift+Esc: our Task Manager.
     Tasks,
+    /// Space on a file in Explorer: look at it.
+    Glance,
+    /// Another file may be selected now.
+    GlanceMoved,
+    /// Space or Esc once more.
+    GlanceOver,
     /// Alt+Tab pressed; true goes backwards.
     Switch(bool),
     /// Alt released: go to the chosen window.
@@ -49,6 +55,9 @@ pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static TASKS: AtomicBool = AtomicBool::new(false);
+pub static GLANCE: AtomicBool = AtomicBool::new(false);
+/// Set by the shell while a file is being looked at.
+pub static GLANCING: AtomicBool = AtomicBool::new(false);
 /// A window of the shell. Should it ever stop answering, Ctrl+Shift+Esc is the way out and goes to Windows.
 pub static HOST: AtomicIsize = AtomicIsize::new(0);
 /// Set by the shell while the window switcher is open.
@@ -85,6 +94,8 @@ struct Machine {
     /// Windows does not know that Win is down, see `On::deaf`.
     hidden: bool,
     down: [bool; 256],
+    /// When the last letter went to somebody else. Right after one a space belongs to the name that is being typed.
+    typed: Option<u32>,
     /// Keys whose press never got to Windows.
     eaten: [bool; 256],
 }
@@ -103,6 +114,7 @@ impl Default for Machine {
             alt_kept: false,
             hidden: false,
             down: [false; 256],
+            typed: None,
             eaten: [false; 256],
         }
     }
@@ -122,6 +134,10 @@ struct On {
     clips: bool,
     notes: bool,
     tasks: bool,
+    /// Space looks at the selected file. Only asked for with Space, and only true in a list of files.
+    glance: bool,
+    /// A file is being looked at, and the list still has the keys.
+    glancing: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -259,6 +275,26 @@ impl Machine {
             if let Some(k) = k {
                 return Verdict { swallow: true, mask: false, key: (down && !(was && k == Key::Mute)).then_some(k) };
             }
+        }
+        let plain = !self.win && !self.alt && !self.shift && !self.down[VK_LCONTROL.0 as usize] && !self.down[VK_RCONTROL.0 as usize];
+        if v == VK_SPACE && down && was && self.eaten[VK_SPACE.0 as usize] {
+            // Held down: the list has not seen it, and must not see it now.
+            return Verdict { swallow: true, ..Default::default() };
+        }
+        if on.glancing && !self.win && !self.alt {
+            match v {
+                VK_SPACE | VK_ESCAPE if plain => return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::GlanceOver) },
+                // The list moves on, and we look at whatever is selected then.
+                VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_HOME | VK_END | VK_PRIOR | VK_NEXT => out.key = down.then_some(Key::GlanceMoved),
+                _ => {}
+            }
+            return out;
+        }
+        if on.glance && v == VK_SPACE && plain && down && !was && self.typed.is_none_or(|t| now.wrapping_sub(t) > 1000) {
+            return Verdict { swallow: true, mask: false, key: Some(Key::Glance) };
+        }
+        if down && plain && (0x30..=0x5a).contains(&vk) || down && !self.win && (0xba..=0xe2).contains(&vk) {
+            self.typed = Some(now);
         }
         if v == VK_TAB && self.alt && !self.win && on.alt_tab {
             self.alt_kept = true;
@@ -398,6 +434,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     volume: VOLUME.load(Relaxed),
                     clips: CLIPS.load(Relaxed),
                     notes: NOTES.load(Relaxed),
+                    glance: k.vkCode as u16 == VK_SPACE.0 && down && GLANCE.load(Relaxed) && !GLANCING.load(Relaxed) && crate::selection::in_a_list(),
+                    glancing: GLANCING.load(Relaxed) && crate::selection::in_a_list(),
                     tasks: TASKS.load(Relaxed) && k.vkCode as u16 == VK_ESCAPE.0 && !crate::wins::hung(HOST.load(Relaxed)),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
@@ -486,7 +524,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, tasks: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, tasks: true, glance: false, glancing: false, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -509,7 +547,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, tasks: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, tasks: false, glance: false, glancing: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -558,7 +596,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, tasks: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, tasks: false, glance: false, glancing: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -785,6 +823,33 @@ mod tests {
         // Handing Win back to Windows leaves Ctrl+Esc alone.
         let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(CTRL, true), (ESC, true), (ESC, false), (CTRL, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn space_looks_at_a_file() {
+        const SPACE: u16 = VK_SPACE.0;
+        let list = On { glance: true, ..ALL };
+        let v = run(&mut Machine::default(), &list, &[(SPACE, true), (SPACE, true), (SPACE, false)]);
+        assert_eq!(v[0], Verdict { swallow: true, mask: false, key: Some(Key::Glance) });
+        assert!(v[2].swallow, "the list does not hear half of it");
+        // Anywhere else it is a space.
+        let v = run(&mut Machine::default(), &ALL, &[(SPACE, true), (SPACE, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+        // In the middle of a name that is being typed, or with another key held down.
+        let v = run(&mut Machine::default(), &list, &[(0x41, true), (0x41, false), (SPACE, true), (SPACE, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+        let v = run(&mut Machine::default(), &list, &[(VK_LCONTROL.0, true), (SPACE, true), (SPACE, false), (VK_LCONTROL.0, false)]);
+        assert!(v.iter().all(|v| *v == Verdict::default()));
+        // A while later it is a new beginning.
+        let mut m = Machine::default();
+        m.step(0x41, true, &list, 0, false);
+        m.step(0x41, false, &list, 50, false);
+        assert_eq!(m.step(SPACE, true, &list, 2000, false).key, Some(Key::Glance));
+        // While looking: arrows go on to the list, Space and Esc end it.
+        let look = On { glancing: true, ..ALL };
+        let v = run(&mut Machine::default(), &look, &[(VK_DOWN.0, true), (VK_DOWN.0, false), (VK_ESCAPE.0, true), (VK_ESCAPE.0, false)]);
+        assert_eq!(v[0], Verdict { swallow: false, mask: false, key: Some(Key::GlanceMoved) });
+        assert_eq!((v[2].swallow, v[2].key, v[3].swallow), (true, Some(Key::GlanceOver), true));
+        assert_eq!(run(&mut Machine::default(), &look, &[(SPACE, true)])[0].key, Some(Key::GlanceOver));
     }
     #[test]
     fn keys_that_change_the_language() {

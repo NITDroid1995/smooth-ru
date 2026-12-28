@@ -41,6 +41,10 @@ pub enum Msg {
     Names(Vec<(String, String)>),
     /// What starts with Windows. `true`: only something in the list has changed.
     Startup(Vec<os::startup::Entry>, bool),
+    /// What is selected in a window of Explorer.
+    Selected(isize, Option<String>),
+    /// A file to look at: its path, its size and what is in it.
+    Glance(String, u64, crate::glance::Found),
     /// Something about an archive is finished.
     Archive(crate::archives::Done),
     /// The folder was chosen: out of which archive, what, its password and where to.

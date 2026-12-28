@@ -1,0 +1,26 @@
+name: Что-то работает не так
+description: Ошибка, вылет или странное поведение
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: Что случилось
+      description: Что вы делали, что ожидали и что вышло. Скриншот или короткое видео очень помогут.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Версия Smooth RU
+      description: Настройки → О программе
+      placeholder: 0.8.0
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Версия Windows
+      description: Нажмите Win+R, введите winver
+      placeholder: Windows 11, 26100
+  - type: textarea
+    attributes:
+      label: Отчёт о падении
+      description: Если программа вылетела, приложите файл %LOCALAPPDATA%\Smooth RU\crash.txt. Проверьте, что в нём нет ничего личного.

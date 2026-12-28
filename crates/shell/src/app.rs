@@ -49,6 +49,8 @@ pub enum Tick {
     Layout,
     /// How far is what is being packed?
     Work,
+    /// Is another file selected now?
+    Glance,
     Cover,
     Tip,
     /// The pointer left a preview.
@@ -182,6 +184,9 @@ pub struct App {
     layout_looks: u8,
     /// When files for a new archive arrived last.
     pub packing_since: Option<Instant>,
+    /// The file to look at next, while it is being read, and the window it is in.
+    pub glance_next: Option<String>,
+    pub glance_window: isize,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -319,6 +324,8 @@ impl App {
             looked: 0,
             layout_looks: 0,
             packing_since: None,
+            glance_next: None,
+            glance_window: 0,
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -521,6 +528,9 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
+        if self.st.glance.is_some() && self.panel() != Some(&What::Glance) {
+            self.glance_over();
+        }
         let tasks = matches!(self.panel(), Some(What::Tasks(_)));
         if !tasks && !self.st.procs.is_empty() {
             // A few hundred lines nobody looks at any more, and the pictures of programs that are not on the bar.
@@ -739,6 +749,7 @@ impl App {
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
             Tick::Layout => self.read_layout(),
+            Tick::Glance => self.glance_on(),
             Tick::Work => {
                 if !self.st.works.is_empty() {
                     self.dirty |= topic::PILL;
@@ -899,6 +910,7 @@ impl App {
             self.activated();
             // Every program has its own.
             self.layout_may_change();
+            self.glance_moved();
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
                 if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
@@ -1139,6 +1151,8 @@ impl App {
                 self.dirty |= topic::STATS;
             }
             Msg::Startup(v, same) => self.startup(v, same),
+            Msg::Selected(w, path) => self.selected(w, path),
+            Msg::Glance(path, size, found) => self.glanced(path, size, found),
             Msg::Archive(d) => self.archive_done(d),
             Msg::TakeOut(at, wanted, password, to) => self.unpack(at, wanted, password, to),
             Msg::Refused(name) => self.say(tr("Windows did not allow it"), &name),
@@ -1468,8 +1482,9 @@ impl App {
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         keys::TASKS.store(on && g.tasks_key, Relaxed);
+        keys::GLANCE.store(on && g.glance_key, Relaxed);
         keys::HOST.store(self.host, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || g.tasks_key || clips) {
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || g.tasks_key || g.glance_key || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2369,7 +2384,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, (g.media_keys, g.tasks_key), g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, (g.media_keys, g.tasks_key, g.glance_key), g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -2482,6 +2497,7 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
 
 /// Start the interface and stay in it until the end.
 pub fn start(run: Run) -> Result<()> {
+    util::keep_objects();
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
     // Animations need it for as long as the thread runs.
     let _queue =

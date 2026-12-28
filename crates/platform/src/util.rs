@@ -308,6 +308,14 @@ pub fn foreground(w: HWND) {
     }
 }
 
+/// Keep the objects of Windows usable for as long as we run. Otherwise they are gone with the last thread that has asked for them, and
+/// whoever still holds one crashes. Once is enough.
+pub fn keep_objects() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = unsafe { CoIncrementMTAUsage() };
+    });
+}
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
     let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);

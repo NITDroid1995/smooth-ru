@@ -34,6 +34,9 @@ pub struct TextStyle {
     pub wrap: bool,
 }
 
+/// In place of a weight: every letter as wide as the others, for what programs write.
+pub const MONO: u16 = 1;
+
 type Key = (u32, u16, Align, bool, bool);
 
 /// Fonts; the same for every device.
@@ -171,17 +174,19 @@ impl Shared {
             let fam = self.family.borrow();
             let name = if icon {
                 HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
+            } else if weight == MONO {
+                HSTRING::from(if self.has_family("Cascadia Mono") { "Cascadia Mono" } else { "Consolas" })
             } else if size >= 18.0 {
                 fam.1.clone()
             } else {
                 fam.0.clone()
             };
             let loose = self.loose.borrow();
-            let from = loose.as_ref().filter(|_| !icon);
+            let from = loose.as_ref().filter(|_| !icon && weight != MONO);
             let f = self.dwrite.CreateTextFormat(
                 &name,
                 from,
-                DWRITE_FONT_WEIGHT(weight as i32),
+                DWRITE_FONT_WEIGHT(if weight == MONO { 400 } else { weight as i32 }),
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 if icon { size } else { size * self.zoom.get() },

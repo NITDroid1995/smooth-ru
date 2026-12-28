@@ -124,6 +124,12 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::FilmToggle => {
+                if let Some(f) = self.film() {
+                    f.toggle();
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::ArchiveFolder(to) => self.archive_folder(to),
             Act::Peek(i) => self.peek(i),
             Act::TakeOut(row, ask) => self.extract(row, ask),

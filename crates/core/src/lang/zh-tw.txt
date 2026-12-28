@@ -24,6 +24,8 @@
 window|windows = {} 個視窗
 agent waits for you|agents wait for you = {} 個代理在等你
 agent at work|agents at work = {} 個代理工作中
+folder|folders = {} 個資料夾
+page|pages = {} 頁
 file|files = {} 個檔案
 item|items = {} 個項目
 character|characters = {} 個字元

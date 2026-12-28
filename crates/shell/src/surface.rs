@@ -248,6 +248,8 @@ pub struct Page {
     focus: Option<Frame>,
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
+    /// The picture of a film, and where it is.
+    film: Option<(Rect, SpriteVisual)>,
     marquee: Option<(Rect, String, Marquee)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
@@ -277,6 +279,7 @@ impl Page {
             focus: None,
             caret: None,
             wave: None,
+            film: None,
             marquee: None,
             sprites: HashMap::new(),
             gone: vec![],
@@ -405,6 +408,24 @@ impl Page {
                 if let Some(w) = self.wave.take() {
                     self.drop_part(&w.2.visual);
                 }
+            }
+        }
+        let film = self.out.film.and_then(|r| match cx.st.glance.as_ref().map(|g| &g.shows) {
+            Some(crate::glance::Shows::Film(f, _)) => Some((px(r, k), f.clone())),
+            _ => None,
+        });
+        if self.film.as_ref().map(|f| (f.0, &f.1)) != film.as_ref().map(|f| (f.0, &f.1.visual)) {
+            if let Some((_, v)) = self.film.take() {
+                self.drop_part(&v);
+            }
+            if let Some((r, f)) = film {
+                f.place(r, 10.0 * k)?;
+                // Another page may still have it.
+                if let Ok(p) = f.visual.Parent() {
+                    p.Children()?.Remove(&f.visual)?;
+                }
+                kids.InsertAtTop(&f.visual)?;
+                self.film = Some((r, f.visual.clone()));
             }
         }
         match self.out.marquee.clone() {

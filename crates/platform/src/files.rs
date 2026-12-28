@@ -1,5 +1,6 @@
 //! Finding files through the index Windows already keeps. Nothing is indexed here.
 use windows::core::*;
+use windows::Storage::FileProperties::VideoOrientation;
 use windows::Storage::Search::*;
 use windows::Storage::*;
 
@@ -27,6 +28,28 @@ pub fn elsewhere(query: &str, max: usize) -> Vec<Hit> {
         }
     }
     out
+}
+
+fn about<T>(path: &str, f: impl FnOnce(StorageFile) -> Result<T>) -> Result<T> {
+    f(StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?)
+}
+/// How large the picture of a film is, the way it is meant to be held; nothing if nobody knows.
+pub fn film_size(path: &str) -> (u32, u32) {
+    let ask = about(path, |f| {
+        let v = f.Properties()?.GetVideoPropertiesAsync()?.join()?;
+        let turned = matches!(v.Orientation()?, VideoOrientation::Rotate90 | VideoOrientation::Rotate270);
+        let (w, h) = (v.Width()?, v.Height()?);
+        Ok(if turned { (h, w) } else { (w, h) })
+    });
+    ask.unwrap_or_default()
+}
+/// Title and artist of a song, on two lines.
+pub fn song(path: &str) -> String {
+    let ask = about(path, |f| {
+        let m = f.Properties()?.GetMusicPropertiesAsync()?.join()?;
+        Ok(format!("{}\n{}", m.Title()?, m.Artist()?))
+    });
+    ask.unwrap_or_default()
 }
 
 /// What programs keep for themselves, and shortcuts to apps, which are found as apps.

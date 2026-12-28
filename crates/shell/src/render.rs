@@ -202,6 +202,28 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.archive = Some(a);
             What::Archive
         }
+        "glance-picture" | "glance-text" | "glance-other" | "glance-pdf" => {
+            use crate::glance::{Glance, Shows};
+            let picture = r"C:\Windows\Web\Wallpaper\ThemeB\img25.jpg";
+            let (path, name, size, shows) = match name {
+                "glance-picture" => {
+                    let (p, s) = os::image::upright(picture, 1920).ok()?;
+                    (picture.to_string(), format!("{}.jpg", t("Lighthouse")), 1_843_000, Shows::Picture(Bitmap::new(p.w, p.h, p.bgra), s))
+                }
+                "glance-text" => {
+                    let all = include_str!("glance.rs").lines().take(40).map(|l| (l.replace('\t', "    "), 18.0)).collect();
+                    (r"C:\Windows\win.ini".into(), "glance.rs".into(), 14_300, Shows::Text(all, true))
+                }
+                "glance-pdf" => {
+                    let path = std::env::var("SMOOTH_PDF").ok()?;
+                    let (n, s) = os::pdf::pages(&path).ok()?;
+                    (path, "example.pdf".into(), 612_000, Shows::Pages(n, s))
+                }
+                _ => (r"C:\Windows\regedit.exe".into(), "regedit.exe".into(), 370_000, Shows::Other(None)),
+            };
+            st.glance = Some(Glance::of(path, name, size, shows));
+            What::Glance
+        }
         "pack" => {
             st.making = Some(crate::archives::Making {
                 what: vec![r"C:\Users\Ada\Pictures".into(), r"C:\Users\Ada\a.txt".into(), r"C:\b".into()],

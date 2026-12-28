@@ -22,6 +22,8 @@
 window|windows = ablak
 agent waits for you|agents wait for you = ügynök vár rád
 agent at work|agents at work = ügynök dolgozik
+folder|folders = mappa
+page|pages = oldal
 file|files = fájl
 item|items = elem
 character|characters = karakter

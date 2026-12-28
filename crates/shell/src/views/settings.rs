@@ -395,6 +395,12 @@ fn rows(l: &mut List, p: Page) {
                 cfg.general.tasks_key,
                 |c| c.general.tasks_key ^= true,
             );
+            l.toggle(
+                crate::said("Space in Explorer", "Пробел в Проводнике"),
+                crate::said("A look at the selected file without opening it", "Посмотреть выбранный файл, не открывая его"),
+                cfg.general.glance_key,
+                |c| c.general.glance_key ^= true,
+            );
             l.section(tr("All shortcuts"));
             for (k, t) in [
                 ("Win", tr("Start and search")),
@@ -407,6 +413,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + Ctrl + V", tr("Sound")),
                 ("Alt + Tab", tr("Switch windows")),
                 ("Ctrl + Shift + Esc", tr("Task Manager")),
+                (crate::said("Space", "Пробел"), crate::said("Look at the selected file", "Посмотреть выбранный файл")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),
                 ("Esc", tr("Close")),
             ] {

@@ -543,6 +543,12 @@ impl App {
                 let _ = self.to.light.send(smooth_platform::power::Cmd::Set(*m, v));
                 self.dirty |= topic::SOUND;
             }
+            Slide::Film => {
+                if let Some(f) = self.film() {
+                    f.seek(f.time().1 * v as f64);
+                }
+                self.dirty |= topic::VIEW;
+            }
             Slide::Seek => {
                 if let Some(t) = &mut self.st.track {
                     (t.position, t.at) = (t.duration * v as f64, Instant::now());
@@ -804,6 +810,8 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
+            // Somebody has clicked on it, and now it has the keys itself.
+            VK_SPACE if self.panel() == Some(&What::Glance) && self.focus.is_none() => return self.close(true),
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Tasks | Field::Archive) => {
@@ -1050,6 +1058,13 @@ impl App {
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Language => self.layout_may_change(),
+            Key::Glance => self.glance(),
+            Key::GlanceMoved => self.glance_moved(),
+            Key::GlanceOver => {
+                if self.panel() == Some(&What::Glance) {
+                    self.close(false);
+                }
+            }
             Key::Tasks => toggle(self, What::Tasks(Tasks::Running), false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),

@@ -24,6 +24,8 @@
 window|windows = {} 个窗口
 agent waits for you|agents wait for you = {} 个智能体等待你处理
 agent at work|agents at work = {} 个智能体工作中
+folder|folders = {} 个文件夹
+page|pages = {} 页
 file|files = {} 个文件
 item|items = {} 项
 character|characters = {} 个字符

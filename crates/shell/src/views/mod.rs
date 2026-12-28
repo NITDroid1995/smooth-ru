@@ -2,6 +2,7 @@
 pub mod archive;
 pub mod bar;
 pub mod clips;
+pub mod glance;
 pub mod home;
 pub mod menu;
 pub mod quick;
@@ -65,6 +66,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Settings(_) => tr("Settings").into(),
         What::Tasks(_) => tr("Task Manager").into(),
         What::Archive | What::Pack => crate::said("Archive", "Архив").into(),
+        What::Glance => st.glance.as_ref().map_or(String::new(), |g| g.name.clone()),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
@@ -106,6 +108,7 @@ pub fn topics(w: &What) -> u32 {
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
         What::Tasks(_) => VIEW | EDIT | ICONS | STATS | APPS,
         What::Archive | What::Pack => VIEW | EDIT | ICONS,
+        What::Glance => VIEW | ICONS,
     }
 }
 
@@ -157,6 +160,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         What::Tasks(p) => ("tasks".into(), format!("{p:?}")),
+        What::Glance => (format!("glance{}", st.glance.as_ref().map_or("", |g| g.path.as_str())), String::new()),
         What::Archive => {
             let a = st.archive.as_ref();
             let folder = a.and_then(|a| if let crate::archives::Stage::Open(s) = &a.stage { Some(s.folder.clone()) } else { None });
@@ -187,6 +191,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Tasks(_) => (tasks::W.min(ctx.w - 24.0), tasks::H.min(ctx.h - 90.0)),
         What::Archive => (archive::W.min(ctx.w - 24.0), archive::H.min(ctx.h - 90.0)),
         What::Pack => archive::PACK,
+        What::Glance => glance::size(st, ctx),
         What::Welcome(_) => welcome::SIZE,
     }
 }
@@ -237,6 +242,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Tasks(p) => tasks::draw(ui, *p),
         What::Archive => archive::draw(ui),
         What::Pack => archive::pack(ui),
+        What::Glance => glance::draw(ui),
         What::Welcome(n) => welcome::draw(ui, *n),
     }
 }
@@ -251,6 +257,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::body(ui, *p),
         What::Tasks(p) => tasks::body(ui, *p),
         What::Archive => archive::body(ui),
+        What::Glance => glance::body(ui),
         What::Update => update::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}

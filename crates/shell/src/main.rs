@@ -6,6 +6,7 @@ mod associations;
 mod clips;
 mod demo;
 mod drop;
+mod glance;
 mod guard;
 mod icons;
 mod input;

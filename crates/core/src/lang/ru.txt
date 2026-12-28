@@ -24,6 +24,8 @@
 window|windows = окно|окна|окон
 agent waits for you|agents wait for you = агент ждёт вас|агента ждут вас|агентов ждут вас
 agent at work|agents at work = агент работает|агента работают|агентов работают
+folder|folders = папка|папки|папок
+page|pages = страница|страницы|страниц
 file|files = файл|файла|файлов
 item|items = элемент|элемента|элементов
 character|characters = символ|символа|символов

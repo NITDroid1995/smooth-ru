@@ -108,6 +108,16 @@ fn main() {
                     println!("{:>5.1}% {:>6} MB {:>8.0} KB/s {} {} x{}", g.cpu * 100.0, g.memory >> 20, g.io / 1024.0, if g.needed() { "keep" } else { "    " }, util::file_stem(&g.exe), g.all.len());
                 }
             }
+            "selected" => {
+                let l = wins::Lister::default();
+                println!("in a list: {}", selection::in_a_list());
+                for w in l.list().iter().filter(|w| w.exe.to_lowercase().ends_with("explorer.exe")) {
+                    let t = Instant::now();
+                    println!("{}: {:?} in {:?}", w.title, selection::selected(w.hwnd), t.elapsed());
+                }
+                let desktop = unsafe { windows::Win32::UI::WindowsAndMessaging::FindWindowW(windows::core::w!("Progman"), None) }.map_or(0, util::id);
+                println!("desktop: {:?}", selection::selected(desktop));
+            }
             "startup" => {
                 for e in startup::list() {
                     println!("{} {} [{:?}] {}", if e.on { "on " } else { "off" }, e.name, e.place, e.exe);

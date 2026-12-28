@@ -29,6 +29,11 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();
     }
+    if let Some(page) = key.strip_prefix(crate::glance::PAGE) {
+        let mut p = page.splitn(3, ':');
+        let (n, w, path) = (p.next()?.parse().ok()?, p.next()?.parse().ok()?, p.next()?);
+        return smooth_platform::pdf::page(path, n, w).ok();
+    }
     if let Some(end) = key.strip_prefix(KIND) {
         return apps::kind_icon(end);
     }

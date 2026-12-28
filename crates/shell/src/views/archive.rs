@@ -85,7 +85,7 @@ fn open(ui: &mut Ui, mut a: Rect, s: &Shelf, at: &std::path::Path) {
     ui.out.body = Some((a, s.rows.len() as f32 * ROW));
 }
 /// Files in an archive have no picture of their own: they get the one of their kind.
-fn picture(r: &Row) -> IconRef {
+pub fn picture(r: &Row) -> IconRef {
     let end = r.name.rsplit_once('.').map_or("", |e| e.1);
     IconRef::File(if r.folder { crate::icons::KIND.into() } else { format!("{}.{}", crate::icons::KIND, end.to_lowercase()) })
 }

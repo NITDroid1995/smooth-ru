@@ -116,6 +116,38 @@ pub fn load(path: &str, max: u32) -> Result<Pixels> {
         copy_out(&f, &fr.cast()?, max)
     }
 }
+/// A picture the right way up, and how large it really is. Phones only write down how they were held.
+pub fn upright(path: &str, max: u32) -> Result<(Pixels, (u32, u32))> {
+    unsafe {
+        let f = wic()?;
+        let d = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+        let fr = d.GetFrame(0)?;
+        let (mut w, mut h) = (0, 0);
+        fr.GetSize(&mut w, &mut h)?;
+        let turned = ["/app1/ifd/{ushort=274}", "/ifd/{ushort=274}"].iter().find_map(|q| {
+            let mut v = StructuredStorage::PROPVARIANT::default();
+            fr.GetMetadataQueryReader().ok()?.GetMetadataByName(&HSTRING::from(*q), &mut v).ok()?;
+            u16::try_from(&v).ok()
+        });
+        let how = match turned {
+            Some(2) => WICBitmapTransformFlipHorizontal,
+            Some(3) => WICBitmapTransformRotate180,
+            Some(4) => WICBitmapTransformFlipVertical,
+            Some(5) => WICBitmapTransformOptions(WICBitmapTransformRotate90.0 | WICBitmapTransformFlipHorizontal.0),
+            Some(6) => WICBitmapTransformRotate90,
+            Some(7) => WICBitmapTransformOptions(WICBitmapTransformRotate270.0 | WICBitmapTransformFlipHorizontal.0),
+            Some(8) => WICBitmapTransformRotate270,
+            _ => return Ok((copy_out(&f, &fr.cast()?, max)?, (w, h))),
+        };
+        // Turned after it was made smaller: that way there is less to turn.
+        let small = copy_out(&f, &fr.cast()?, max)?;
+        let b = f.CreateBitmapFromMemory(small.w, small.h, &GUID_WICPixelFormat32bppPBGRA, small.w * 4, &small.bgra)?;
+        let t = f.CreateBitmapFlipRotator()?;
+        t.Initialize(&b, how)?;
+        let size = if matches!(turned, Some(5..=8)) { (h, w) } else { (w, h) };
+        Ok((copy_out(&f, &t.cast()?, 0)?, size))
+    }
+}
 pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
     unsafe {
         let f = wic()?;

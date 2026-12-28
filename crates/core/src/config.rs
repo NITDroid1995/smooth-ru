@@ -159,6 +159,8 @@ pub struct General {
     pub clips_key: bool,
     /// Ctrl+Shift+Esc opens our Task Manager.
     pub tasks_key: bool,
+    /// Space on a file in Explorer shows it.
+    pub glance_key: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
@@ -326,6 +328,7 @@ impl Default for General {
             media_keys: true,
             clips_key: true,
             tasks_key: true,
+            glance_key: true,
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,

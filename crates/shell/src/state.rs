@@ -52,6 +52,8 @@ pub enum What {
     Archive,
     /// A new one is about to be made.
     Pack,
+    /// A look at the file that is selected in Explorer.
+    Glance,
     Welcome(u8),
 }
 
@@ -159,6 +161,8 @@ pub enum Slide {
     Brightness(isize),
     App(String),
     Seek,
+    /// The film or song that is being looked at.
+    Film,
     Tint,
     IconSize,
 }
@@ -205,6 +209,8 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    /// Play or pause what is being looked at.
+    FilmToggle,
     /// Go to a folder in the archive that is open.
     ArchiveFolder(String),
     /// Open one of its files without getting out the rest.
@@ -475,6 +481,8 @@ pub struct State {
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
+    /// The file that is being looked at.
+    pub glance: Option<crate::glance::Glance>,
     /// The archive that is open, the one about to be made, and what is being worked on.
     pub archive: Option<crate::archives::Archive>,
     pub making: Option<crate::archives::Making>,
@@ -592,6 +600,7 @@ impl State {
             cpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
+            glance: None,
             archive: None,
             making: None,
             works: vec![],
