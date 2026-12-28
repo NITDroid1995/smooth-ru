@@ -11,6 +11,10 @@ fn main() {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     }
+    if std::env::args().nth(1).as_deref() == Some(pdf::ARGUMENT) {
+        let _ = pdf::serve(&std::env::args().nth(2).unwrap_or_default());
+        return;
+    }
     for a in std::env::args().skip(1) {
         let t = Instant::now();
         println!("== {a}");
@@ -117,6 +121,28 @@ fn main() {
                 }
                 let desktop = unsafe { windows::Win32::UI::WindowsAndMessaging::FindWindowW(windows::core::w!("Progman"), None) }.map_or(0, util::id);
                 println!("desktop: {:?}", selection::selected(desktop));
+            }
+            "pdf" => {
+                let path = std::env::var("SMOOTH_PDF").unwrap_or_default();
+                let mb = || {
+                    use windows::Win32::System::ProcessStatus::*;
+                    let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
+                    let _ = unsafe { GetProcessMemoryInfo(windows::Win32::System::Threading::GetCurrentProcess(), &mut c as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32) };
+                    c.PrivateUsage >> 20
+                };
+                println!("before {} MB", mb());
+                for turn in 0..3 {
+                    let n = pdf::pages(&path).map(|p| p.1.len()).unwrap_or(0);
+                    let all: Vec<_> = (0..n as u32).map(|i| pdf::page(&path, i, 1440).unwrap()).collect();
+                    println!("{turn}: {n} pages, {} MB of pictures, {} MB", all.iter().map(|p| p.bgra.len()).sum::<usize>() >> 20, mb());
+                    drop(all);
+                    println!("   without them {} MB", mb());
+                    pdf::forget();
+                    wait(300);
+                    println!("   forgotten {} MB", mb());
+                }
+                wait(4000);
+                println!("a while later {} MB", mb());
             }
             "startup" => {
                 for e in startup::list() {

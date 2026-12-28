@@ -6,7 +6,7 @@ use crate::jobs::{Link, Msg};
 use crate::overlay::Panel;
 use crate::state::*;
 use crate::views::topic;
-use smooth_compose::film::Film;
+use smooth_compose::film::{self, Film};
 use smooth_compose::painter::Shared;
 use smooth_compose::Bitmap;
 use smooth_core::Rect;
@@ -18,6 +18,7 @@ use std::io::Read;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
+use windows::Media::Core::MediaSource;
 
 /// The longer side of a picture. More than most screens show of it.
 const LARGE: u32 = 1920;
@@ -64,8 +65,8 @@ pub enum Found {
     Text(String, bool),
     Pages(u32, Vec<(f32, f32)>),
     Shelf(Contents),
-    Film((u32, u32)),
-    Sound(Option<Pixels>, String),
+    Film(MediaSource, (u32, u32)),
+    Sound(MediaSource, Option<Pixels>, String),
     Folder(u64, u64),
     Other(Option<Pixels>),
 }
@@ -95,8 +96,12 @@ fn find(path: &str) -> Found {
             },
         ),
         "pdf" => pdf::pages(path).map_or_else(|_| other(), |(n, s)| Found::Pages(n, s)),
-        "mp4" | "m4v" | "mov" | "mkv" | "webm" | "avi" | "wmv" | "mpg" | "mpeg" | "ts" | "mts" | "m2ts" | "3gp" => Found::Film(files::film_size(path)),
-        "mp3" | "flac" | "wav" | "m4a" | "aac" | "ogg" | "opus" | "wma" | "aif" | "aiff" => Found::Sound(apps::preview(path, 256), files::song(path)),
+        "mp4" | "m4v" | "mov" | "mkv" | "webm" | "avi" | "wmv" | "mpg" | "mpeg" | "ts" | "mts" | "m2ts" | "3gp" => {
+            film::source(path).map_or_else(|_| other(), |s| Found::Film(s, files::film_size(path)))
+        }
+        "mp3" | "flac" | "wav" | "m4a" | "aac" | "ogg" | "opus" | "wma" | "aif" | "aiff" => {
+            film::source(path).map_or_else(|_| other(), |s| Found::Sound(s, apps::preview(path, 256), files::song(path)))
+        }
         _ if is_archive(path) => smooth_pack::look(Path::new(path), None).map_or_else(|_| other(), Found::Shelf),
         _ => match text(path) {
             Some((s, more)) => Found::Text(s, more),
@@ -199,14 +204,14 @@ impl App {
         }
         self.glance_next = None;
         let picture = |p: Pixels| Bitmap::new(p.w, p.h, p.bgra);
-        let film = |a: &App| Film::new(&a.gfx, &path).map(Rc::new);
+        let film = |a: &App, s: &MediaSource| Film::new(&a.gfx, s).map(Rc::new);
         let shows = match found {
             Found::Picture(p, s) => Shows::Picture(picture(p), s),
             Found::Text(s, more) => lines(&self.gfx.shared, &s, more),
             Found::Pages(n, s) => Shows::Pages(n, s),
             Found::Shelf(c) => Shows::Shelf(Shelf::new(c)),
-            Found::Film(s) => film(self).map_or(Shows::Other(None), |f| Shows::Film(f, s)),
-            Found::Sound(p, title) => film(self).map_or(Shows::Other(None), |f| Shows::Sound(f, p.map(picture), title)),
+            Found::Film(f, s) => film(self, &f).map_or(Shows::Other(None), |f| Shows::Film(f, s)),
+            Found::Sound(f, p, title) => film(self, &f).map_or(Shows::Other(None), |f| Shows::Sound(f, p.map(picture), title)),
             Found::Folder(a, b) => Shows::Folder(a, b),
             Found::Other(p) => Shows::Other(p.map(picture)),
         };

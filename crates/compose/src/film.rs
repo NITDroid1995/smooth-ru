@@ -2,23 +2,24 @@
 use crate::Gfx;
 use smooth_shapes::Rect;
 use windows::core::*;
-use windows::Foundation::{Size, TimeSpan, Uri};
+use windows::Foundation::{Size, TimeSpan};
 use windows::Media::Core::MediaSource;
 use windows::Media::Playback::*;
+use windows::Storage::StorageFile;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
 
 pub struct Film {
     player: MediaPlayer,
     pub visual: SpriteVisual,
-    pub path: String,
 }
 impl Film {
-    pub fn new(gfx: &Gfx, path: &str) -> Result<Film> {
+    /// `source` comes from `source`, which may take a while and belongs on another thread.
+    pub fn new(gfx: &Gfx, source: &MediaSource) -> Result<Film> {
         let player = MediaPlayer::new()?;
         // Or our own pill would show it as the music that is playing.
         player.CommandManager()?.SetIsEnabled(false)?;
-        player.SetSource(&MediaSource::CreateFromUri(&Uri::CreateUri(&HSTRING::from(address(path)))?)?)?;
+        player.SetSource(source)?;
         let c = &gfx.compositor;
         let surface = player.GetSurface(c)?;
         let brush = c.CreateSurfaceBrushWithSurface(&surface.CompositionSurface()?)?;
@@ -26,7 +27,7 @@ impl Film {
         let visual = c.CreateSpriteVisual()?;
         visual.SetBrush(&brush)?;
         player.Play()?;
-        Ok(Film { player, visual, path: path.into() })
+        Ok(Film { player, visual })
     }
     /// Where the picture goes, in pixels, with round corners.
     pub fn place(&self, r: Rect, radius: f32) -> Result<()> {
@@ -73,23 +74,7 @@ impl Drop for Film {
         let _ = self.player.Close();
     }
 }
-/// `C:\a b\ü.mp4` → `file:///C:/a%20b/%C3%BC.mp4`.
-fn address(path: &str) -> String {
-    let mut s = String::from(if path.starts_with(r"\\") { "file:" } else { "file:///" });
-    for b in path.replace('\\', "/").bytes() {
-        if b.is_ascii_alphanumeric() || b"/:.-_~".contains(&b) {
-            s.push(b as char);
-        } else {
-            s.push_str(&format!("%{b:02X}"));
-        }
-    }
-    s
-}
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_address_of_a_file() {
-        assert_eq!(super::address(r"C:\a b\ü#1.mp4"), "file:///C:/a%20b/%C3%BC%231.mp4");
-        assert_eq!(super::address(r"\\nas\films\x.mkv"), "file://nas/films/x.mkv");
-    }
+/// The file by its handle, not by an address: an address with letters like `й` in it is not found.
+pub fn source(path: &str) -> Result<MediaSource> {
+    MediaSource::CreateFromStorageFile(&StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.join()?)
 }
