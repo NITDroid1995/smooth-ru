@@ -1,11 +1,12 @@
 //! Settings. Each page is a list of rows; every change applies at once.
 use super::bar::{limit, utc};
 use super::welcome::mark;
+use crate::said;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
-use smooth_core::i18n::{plural, tr};
+use smooth_core::i18n::{percent, plural, tr};
 use smooth_core::release::Version;
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
@@ -228,6 +229,25 @@ fn rows(l: &mut List, p: Page) {
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
+            let what = if st.sf == Sf::In {
+                said("San Francisco here, pointers in all of Windows", "San Francisco здесь, курсоры во всей Windows")
+            } else {
+                said("Inter here, pointers in all of Windows", "Inter здесь, курсоры во всей Windows")
+            };
+            l.switch(said("Mac style", "Стиль Mac"), what, cfg.look.mac, Act::Mac(!cfg.look.mac));
+            if cfg.look.mac && cfg.look.font.is_empty() {
+                let title = said("The typeface of Apple", "Шрифт Apple");
+                match st.sf {
+                    Sf::No => l.button(title, said("SF Pro, 210 MB from the server of Apple", "SF Pro, 210 МБ с сервера Apple"), said("Download", "Скачать"), Act::SfFetch),
+                    Sf::Loading(p) => l.button(title, said("On its way from Apple", "Загружается с сервера Apple"), &percent((p * 100.0).round()), Act::SfFetch),
+                    Sf::Ready => {
+                        let terms = said("Allows it for mock-ups of Apple software only", "Разрешает шрифт только для макетов под системы Apple");
+                        l.button(said("The licence of Apple", "Лицензия Apple"), terms, said("Read", "Прочитать"), Act::SfRead);
+                        l.button(title, said("It is up to you: this accepts the licence", "Решать вам: кнопка принимает лицензию"), said("Accept and use", "Принять и включить"), Act::SfAgree);
+                    }
+                    Sf::In => {}
+                }
+            }
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));

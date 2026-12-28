@@ -1,12 +1,13 @@
 //! The first run: three short questions and nothing else.
+use crate::said;
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Edge, Theme};
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{percent, tr};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const SIZE: (f32, f32) = (520.0, 400.0);
+pub const SIZE: (f32, f32) = (520.0, 424.0);
 
 pub fn draw(ui: &mut Ui, step: u8) {
     let (st, c) = (ui.st, ui.c);
@@ -58,14 +59,22 @@ pub fn draw(ui: &mut Ui, step: u8) {
             head(ui, &mut a, tr("How deep should it go?"), tr("Everything here can be undone with one click."));
             let g = &st.cfg.general;
             type Row<'a> = (&'a str, &'a str, bool, Act);
-            let rows: [Row; 3] = [
+            let mac = st.cfg.look.mac;
+            let rows: [Row; 4] = [
                 (tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), g.replace_taskbar, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
                 (tr("Windows key and Alt+Tab"), tr("Open Start and the window switcher from here"), g.win_key && g.alt_tab, {
                     let on = !(g.win_key && g.alt_tab);
                     Act::Set(Rc::new(move |c| (c.general.win_key, c.general.alt_tab) = (on, on)))
                 }),
                 (tr("Start with Windows"), tr("Be there right after signing in"), st.autostart, Act::Autostart(!st.autostart)),
+                (
+                    said("Mac style", "Стиль Mac"),
+                    if mac && st.sf == Sf::Ready { said("SF Pro is for mock-ups", "SF Pro для макетов") } else { said("Typeface and pointers", "Шрифт и курсоры") },
+                    mac,
+                    Act::Mac(!mac),
+                ),
             ];
+            let mut last = a;
             for (t, s, on, act) in rows {
                 let r = a.cut_top(60.0).inset(0.0, 4.0);
                 ui.card(r);
@@ -74,6 +83,21 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 ui.text(t, rect(q.x, q.y + 7.0, q.w - 60.0, 20.0), 13.5, 600, c.text);
                 ui.text(s, rect(q.x, q.y + 27.0, q.w - 60.0, 18.0), 12.0, 400, c.dim);
                 ui.toggle(r, pad, 16.0, on, t, act);
+                last = q;
+            }
+            if mac {
+                let get: Vec<(String, Act)> = match st.sf {
+                    Sf::No => vec![(said("Get SF Pro, 210 MB", "Скачать SF Pro, 210 МБ").into(), Act::SfFetch)],
+                    Sf::Loading(p) => vec![(format!("SF Pro: {}", percent((p * 100.0).round())), Act::SfFetch)],
+                    Sf::Ready => vec![(said("Accept", "Принять").into(), Act::SfAgree), (said("Licence of Apple", "Лицензия Apple").into(), Act::SfRead)],
+                    Sf::In => vec![],
+                };
+                let mut right = last.right() - 58.0;
+                for (label, act) in get {
+                    let w = ui.p.measure(&label, 13.0, 600) + 28.0;
+                    ui.button(rect(right - w, last.cy() - 15.0, w, 30.0), None, &label, Kind::Normal, act);
+                    right -= w + 8.0;
+                }
             }
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
             ui.button(next, None, tr("Start"), Kind::Primary, Act::Close);

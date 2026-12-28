@@ -36,7 +36,26 @@ fn status(code: u32) -> HRESULT {
 }
 
 /// Not more than about `limit` bytes. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    let mut out = vec![];
+    go_on(url, limit, &mut out, so_far).map(|_| out)
+}
+/// The same for something big: where a connection breaks off, the next one goes on, as long as there is any progress.
+pub fn fetch_big(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    let mut out = vec![];
+    let mut in_vain = 0;
+    loop {
+        let before = out.len();
+        let Err(e) = go_on(url, limit, &mut out, &mut so_far) else { return Ok(out) };
+        in_vain = if out.len() > before { 0 } else { in_vain + 1 };
+        if in_vain == 5 || missing(&e) || e.code() == E_INVALIDARG {
+            return Err(e);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(in_vain));
+    }
+}
+/// Fetches what comes after the bytes that are there.
+fn go_on(url: &str, limit: usize, out: &mut Vec<u8>, mut so_far: impl FnMut(usize)) -> Result<()> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -59,15 +78,25 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        if !out.is_empty() {
+            let range: Vec<u16> = format!("Range: bytes={}-", out.len()).encode_utf16().collect();
+            WinHttpAddRequestHeaders(r.0, &range, WINHTTP_ADDREQ_FLAG_ADD)?;
+        }
         WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
-        if code != 200 {
+        // Without a word about the part it is all of it, from the beginning.
+        if code == 200 {
+            out.clear();
+        } else if code != 206 || out.is_empty() {
             return Err(Error::new(status(code), format!("HTTP {code}")));
         }
-        let mut out = vec![];
-        let mut b = [0u8; 16384];
+        // How long it should be. Some connections end early without a word.
+        let (mut size, mut n) = ([0u16; 24], 48u32);
+        let told = WinHttpQueryHeaders(r.0, WINHTTP_QUERY_CONTENT_LENGTH, None, Some(size.as_mut_ptr() as _), &mut n, std::ptr::null_mut()).is_ok();
+        let size = String::from_utf16_lossy(&size[..n as usize / 2]).parse::<usize>().ok().filter(|_| told).map(|s| s + out.len());
+        let mut b = [0u8; 65536];
         loop {
             let mut n = 0;
             WinHttpReadData(r.0, b.as_mut_ptr() as _, b.len() as u32, &mut n)?;
@@ -77,7 +106,10 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
             out.extend_from_slice(&b[..n as usize]);
             so_far(out.len());
         }
-        Ok(out)
+        if size.is_some_and(|s| out.len() < s.min(limit)) {
+            return Err(Error::new(HRESULT::from_win32(ERROR_WINHTTP_CONNECTION_ERROR), "the connection ended early"));
+        }
+        Ok(())
     }
 }
 
@@ -119,5 +151,14 @@ mod tests {
     fn only_https_is_fetched() {
         assert!(fetch("http://example.com/a", 10, |_| {}).is_err());
         assert!(fetch("", 10, |_| {}).is_err());
+    }
+    #[test]
+    #[ignore = "asks a server"]
+    fn goes_on_where_it_broke_off() {
+        let url = "https://raw.githubusercontent.com/by-sonic/smooth-ru/russian/LICENSE";
+        let whole = fetch(url, LIMIT, |_| {}).unwrap();
+        let mut out = whole[..20_000].to_vec();
+        go_on(url, LIMIT, &mut out, |_| {}).unwrap();
+        assert!(whole.len() > 30_000 && out == whole);
     }
 }

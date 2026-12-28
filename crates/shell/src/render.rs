@@ -29,7 +29,7 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
 /// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
-/// With an accent the picture is used as it is, so that several views can be put back into one scene.
+/// `mac` shows the style of a Mac, `sf=loading` and `sf=ready` the typeface of Apple on its way. With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
         RoInitialize(RO_INIT_SINGLETHREADED)?;
@@ -41,6 +41,14 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        if has("mac") {
+            st.cfg.look.mac = true;
+            st.sf = match val("sf") {
+                Some("loading") => Sf::Loading(0.43),
+                Some("ready") => Sf::Ready,
+                _ => crate::mac::typeface(&gfx.shared),
+            };
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));

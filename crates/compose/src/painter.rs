@@ -3,7 +3,7 @@
 use crate::gfx::Gfx;
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use windows::core::*;
@@ -41,6 +41,10 @@ pub struct Shared {
     dwrite: IDWriteFactory,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
     family: RefCell<(HSTRING, HSTRING)>,
+    /// Where the family is, when it comes from a file and not from Windows.
+    loose: RefCell<Option<IDWriteFontCollection>>,
+    /// Typefaces of the same size are not equally big, and everything is laid out for the one of Windows.
+    zoom: Cell<f32>,
     /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
     locale: RefCell<HSTRING>,
     round: ID2D1StrokeStyle,
@@ -53,6 +57,25 @@ pub struct Shared {
 
 /// The size of a line of text, by its text, size and weight.
 type Widths = HashMap<(String, u32, u16), (f32, f32)>;
+
+fn family_in(c: &IDWriteFontCollection, name: &str) -> bool {
+    let (mut i, mut ok) = (0, BOOL(0));
+    unsafe { c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok) }.is_ok() && ok.as_bool()
+}
+
+/// San Francisco and Inter have wide letters and tall small ones. With this their small letters are as tall as those of Segoe UI.
+const ROOMY: f32 = 0.92;
+
+/// Not always what the file says: Windows makes "Inter Variable Text" of "Inter Variable".
+fn first_family(c: &IDWriteFontCollection) -> Result<String> {
+    unsafe {
+        let names = c.GetFontFamily(0)?.GetFamilyNames()?;
+        let mut b = vec![0u16; names.GetStringLength(0)? as usize + 1];
+        names.GetString(0, &mut b)?;
+        b.pop();
+        Ok(String::from_utf16_lossy(&b))
+    }
+}
 
 impl Shared {
     pub(crate) fn new(factory: &ID2D1Factory1) -> Result<Self> {
@@ -68,6 +91,8 @@ impl Shared {
                 cut: Default::default(),
                 formats: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
+                loose: Default::default(),
+                zoom: Cell::new(1.0),
                 locale: Default::default(),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
             })
@@ -76,9 +101,47 @@ impl Shared {
     /// Empty name: the system's own typeface.
     pub fn set_family(&self, name: &str) {
         let sys = name.is_empty() || !self.has_family(name);
-        *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
+        self.wear(if sys { ("Segoe UI Variable Text", "Segoe UI Variable Display") } else { (name, name) }, None, 1.0);
+    }
+    /// The first of these pairs, for texts and for titles, that is installed. Whether there is one.
+    pub fn set_installed(&self, pairs: &[(&str, &str)]) -> bool {
+        // Somebody may have installed it a moment ago.
+        let there = |n: &str| self.find(n, true);
+        let pair = pairs.iter().find(|p| there(p.0) && there(p.1));
+        if let Some(pair) = pair {
+            self.wear(*pair, None, ROOMY);
+        }
+        pair.is_some()
+    }
+    /// A pair out of these files, or whatever they have when none is asked for. Whether that has worked.
+    pub fn set_files(&self, files: &[std::path::PathBuf], pair: Option<(&str, &str)>) -> bool {
+        let Ok(c) = self.open(files) else { return false };
+        match pair {
+            Some(p) if family_in(&c, p.0) && family_in(&c, p.1) => self.wear(p, Some(c), ROOMY),
+            Some(_) => return false,
+            None => match first_family(&c) {
+                Ok(name) => self.wear((&name, &name), Some(c), ROOMY),
+                Err(_) => return false,
+            },
+        }
+        true
+    }
+    fn wear(&self, family: (&str, &str), from: Option<IDWriteFontCollection>, zoom: f32) {
+        self.zoom.set(zoom);
+        *self.family.borrow_mut() = (family.0.into(), family.1.into());
+        *self.loose.borrow_mut() = from;
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
+    }
+    fn open(&self, files: &[std::path::PathBuf]) -> Result<IDWriteFontCollection> {
+        unsafe {
+            let f: IDWriteFactory5 = self.dwrite.cast()?;
+            let set = f.CreateFontSetBuilder()?;
+            for file in files {
+                set.AddFontFile(&f.CreateFontFileReference(&HSTRING::from(file.as_path()), None)?)?;
+            }
+            f.CreateFontCollectionFromFontSet(&set.CreateFontSet()?)?.cast()
+        }
     }
     /// Texts that were drawn since the last call and had to be cut. Nothing is collected before the first one.
     pub fn cut(&self) -> Vec<String> {
@@ -93,11 +156,11 @@ impl Shared {
         }
     }
     pub fn has_family(&self, name: &str) -> bool {
-        unsafe {
-            let mut c = None;
-            let (mut i, mut ok) = (0, BOOL(0));
-            self.dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
-        }
+        self.find(name, false)
+    }
+    fn find(&self, name: &str, look_again: bool) -> bool {
+        let mut c = None;
+        unsafe { self.dwrite.GetSystemFontCollection(&mut c, look_again) }.is_ok() && c.is_some_and(|c| family_in(&c, name))
     }
     fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool) -> Result<IDWriteTextFormat> {
         let key = ((size * 100.0) as u32, weight, align, wrap, icon);
@@ -113,7 +176,17 @@ impl Shared {
             } else {
                 fam.0.clone()
             };
-            let f = self.dwrite.CreateTextFormat(&name, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &*self.locale.borrow())?;
+            let loose = self.loose.borrow();
+            let from = loose.as_ref().filter(|_| !icon);
+            let f = self.dwrite.CreateTextFormat(
+                &name,
+                from,
+                DWRITE_FONT_WEIGHT(weight as i32),
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                if icon { size } else { size * self.zoom.get() },
+                &*self.locale.borrow(),
+            )?;
             f.SetTextAlignment(match align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
                 Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
@@ -478,5 +551,29 @@ impl Drop for Painter<'_> {
         while !self.clips.is_empty() {
             self.unclip();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A typeface from a file must be the one that is drawn, not a stand-in that looks almost the same.
+    #[test]
+    fn a_family_from_a_file() {
+        let s = Shared::new(&unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None) }.unwrap()).unwrap();
+        let file = [std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../shell/res/mac/InterVariable.ttf")];
+        let width = |weight| s.measure("Настройки", 14.0, weight, None).0;
+        s.set_family("");
+        let system = (width(400), width(600));
+        assert!(s.set_files(&file, None) && s.family.borrow().0.to_string().starts_with("Inter"));
+        let inter = (width(400), width(600));
+        assert!(inter.0 != system.0 && inter.1 != system.1 && inter.0 < inter.1, "{inter:?} {system:?}");
+        // What is not there changes nothing.
+        assert!(!s.set_files(&file, Some(("No Such Text", "No Such Display"))) && !s.set_files(&["nothing.ttf".into()], None));
+        assert!(!s.set_installed(&[("No Such Text", "No Such Display")]));
+        assert_eq!((width(400), width(600)), inter);
+        assert!(s.set_installed(&[("No Such Text", "No Such Display"), ("Arial", "Arial")]));
+        assert_eq!(s.family.borrow().0, "Arial");
     }
 }

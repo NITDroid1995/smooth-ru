@@ -174,6 +174,8 @@ pub struct Look {
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
     pub font: String,
+    /// A typeface and pointers like on a Mac. A `font` goes before its typeface.
+    pub mac: bool,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
@@ -328,6 +330,7 @@ impl Default for Look {
             tint: 0.62,
             accent: String::new(),
             font: String::new(),
+            mac: false,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,

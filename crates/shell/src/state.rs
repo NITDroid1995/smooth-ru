@@ -225,6 +225,12 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
+    Mac(bool),
+    /// Get San Francisco from Apple.
+    SfFetch,
+    SfRead,
+    /// Agree to its terms and use it.
+    SfAgree,
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
@@ -232,6 +238,18 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+}
+
+/// The typeface of Apple, which everybody has to get there.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Sf {
+    #[default]
+    No,
+    /// How much of it is here.
+    Loading(f32),
+    /// Waits until somebody agrees to the terms.
+    Ready,
+    In,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -434,6 +452,7 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    pub sf: Sf,
 }
 
 impl State {
@@ -514,6 +533,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            sf: Sf::No,
         }
     }
     pub fn today(&self) -> Date {

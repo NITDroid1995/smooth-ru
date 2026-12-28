@@ -10,6 +10,7 @@ mod input;
 mod install;
 mod jobs;
 mod layout;
+mod mac;
 mod overlay;
 mod pick;
 mod render;
@@ -45,7 +46,7 @@ const HELP_RU: &str = "smooth [параметр]
   --uninstall      удалить эту копию
   --version        показать версию";
 
-/// The few texts of the command line. They are not in `lang/`, where every language would need them.
+/// The few texts of the command line and of what only this fork has. They are not in `lang/`, where every language would need them.
 pub fn said(en: &'static str, ru: &'static str) -> &'static str {
     if smooth_core::i18n::language_code() == "ru" {
         ru

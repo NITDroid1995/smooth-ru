@@ -384,6 +384,41 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
+            Act::Mac(on) => {
+                // Next to the taskbar of Windows nothing of Windows is changed.
+                let done = match on {
+                    _ if self.run.trial => Ok(()),
+                    true => crate::mac::put_on(),
+                    false => {
+                        crate::mac::take_off();
+                        Ok(())
+                    }
+                };
+                match done {
+                    Ok(()) => self.set(|c| c.look.mac = on),
+                    Err(e) => self.say(tr("That did not work"), &e.message()),
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::SfFetch => {
+                if self.st.sf == Sf::No {
+                    self.st.sf = Sf::Loading(0.0);
+                    crate::mac::fetch(&self.link);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            // Not like other things that open: the question is still there afterwards.
+            Act::SfRead => {
+                util::thread("open", || {
+                    util::open(&crate::mac::licence().to_string_lossy());
+                });
+            }
+            Act::SfAgree => {
+                if let Err(e) = crate::mac::agree() {
+                    self.say(tr("That did not work"), &e.to_string());
+                }
+                self.typeface();
+            }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
                 match &done {

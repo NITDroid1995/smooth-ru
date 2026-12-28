@@ -244,6 +244,15 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
 
+/// What the settings say about the typeface. How far San Francisco has come.
+fn typeface(gfx: &Gfx, cfg: &Config) -> Sf {
+    if cfg.look.mac && cfg.look.font.is_empty() {
+        return crate::mac::typeface(&gfx.shared);
+    }
+    gfx.shared.set_family(&cfg.look.font);
+    Sf::No
+}
+
 impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
@@ -253,8 +262,12 @@ impl App {
         let host = win::host()?;
         let (link, rx) = Link::new(host);
         let gfx = Gfx::new()?;
-        gfx.shared.set_family(&cfg.look.font);
+        let sf = typeface(&gfx, &cfg);
+        if cfg.look.mac && !run.trial {
+            crate::mac::refresh();
+        }
         let mut st = State::new(cfg, look);
+        st.sf = sf;
         st.user = util::user_name();
         st.todos = store::load(&file("todos.json"));
         st.own = store::load(&file("events.json"));
@@ -755,6 +768,11 @@ impl App {
                     let _ = self.to.clips.send(());
                 }
             }
+            Ev::Fonts => {
+                if self.st.cfg.look.mac {
+                    self.typeface();
+                }
+            }
             Ev::Settings(what) => {
                 // SPI_SETDESKWALLPAPER
                 if what == 0x14 {
@@ -1128,6 +1146,19 @@ impl App {
                     st.update.stage = Stage::Fetching(v);
                     self.dirty |= topic::UPDATE;
                 }
+            }
+            Msg::Sf(r) => {
+                match r {
+                    Ok(p) if p < 1.0 => self.st.sf = Sf::Loading(p),
+                    r => {
+                        self.st.sf = Sf::No;
+                        if let Err(e) = r {
+                            self.say(tr("That did not work"), &e);
+                        }
+                        self.typeface();
+                    }
+                }
+                self.dirty |= topic::VIEW;
             }
             Msg::Updated(Ok(())) => {
                 st.update.stage = Stage::Ready;
@@ -2101,6 +2132,17 @@ impl App {
         self.dirty |= topic::TIMER;
     }
 
+    /// Look again which typeface there is.
+    pub fn typeface(&mut self) {
+        let now = typeface(&self.gfx, &self.st.cfg);
+        // What is on its way goes on.
+        if !matches!(self.st.sf, Sf::Loading(_)) || now == Sf::In {
+            self.st.sf = now;
+        }
+        self.after(Tick::Restyle, 25);
+        self.dirty |= topic::VIEW;
+    }
+
     // Settings and files.
 
     /// Change the settings and do whatever follows from the change.
@@ -2115,8 +2157,8 @@ impl App {
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
         if was.look != now.look || was.general.language != now.general.language {
-            if was.look.font != now.look.font {
-                self.gfx.shared.set_family(&now.look.font);
+            if (&was.look.font, was.look.mac) != (&now.look.font, now.look.mac) {
+                self.typeface();
             }
             self.look();
             if was.look.glass != now.look.glass {
