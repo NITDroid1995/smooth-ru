@@ -84,6 +84,7 @@ thread_local! {
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+    static ICONS: RefCell<Vec<(isize, [i16; 4])>> = const { RefCell::new(vec![]) };
 }
 
 pub const WAKE: u32 = WM_APP + 1;
@@ -277,12 +278,35 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             // ABN_FULLSCREENAPP (2) and friends: look at the windows again.
             STRIP if w.0 == 1 => push(Ev::Strip),
             STRIP => push(Ev::Shell(4, 0)),
+            _ if m == shell && shell != 0 && w.0 == MINIMIZES => return LRESULT(answer(l.0) as isize),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
             _ if m == call && call != 0 => push(Ev::Call(if w.0 == Call::Quit as usize { Call::Quit } else { Call::Show })),
             _ => return DefWindowProcW(h, m, w, l),
         }
         LRESULT(0)
+    }
+}
+
+/// Windows asks where the picture of a window that is minimised should go (`HSHELL_GETMINRECT`).
+const MINIMIZES: usize = 5;
+/// The windows with their icons, in pixels of the desktop: left, top, right, bottom.
+pub fn icons(all: Vec<(isize, [i16; 4])>) {
+    ICONS.set(all);
+}
+/// The question is a window with room for the answer behind it. Any program can send a number that only looks like the
+/// address of one, so it is read and written in the way that fails instead of ending us.
+fn answer(at: isize) -> bool {
+    use windows::Win32::System::Diagnostics::Debug::{ReadProcessMemory, WriteProcessMemory};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    let mut window = 0isize;
+    unsafe {
+        let me = GetCurrentProcess();
+        if ReadProcessMemory(me, at as _, &mut window as *mut _ as _, size_of::<isize>(), None).is_err() {
+            return false;
+        }
+        let Some(r) = ICONS.with_borrow(|all| all.iter().find(|i| i.0 == window).map(|i| i.1)) else { return false };
+        WriteProcessMemory(me, (at + size_of::<isize>() as isize) as _, r.as_ptr() as _, size_of_val(&r), None).is_ok()
     }
 }
 

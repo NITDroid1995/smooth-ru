@@ -5,6 +5,7 @@ use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
+use crate::ui::ROOM;
 use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
@@ -447,6 +448,7 @@ impl App {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
+            win::icons(self.icons());
         }
         let now = Instant::now();
         let mut next = None::<Instant>;
@@ -889,6 +891,26 @@ impl App {
         for s in self.screens.iter_mut().filter(|s| s.side == Side::Here) {
             let _ = s.with(&self.st, self.motion, Slot::Bar(Island::Apps), |cx, s| s.page.poke(cx, id, p));
         }
+    }
+    /// The icon of an app on that screen, or on another one that shows it, in pixels of the desktop.
+    fn icon_place(&self, id: &str, monitor: isize) -> Option<Rect> {
+        let on = |s: &Overlay| {
+            let bar = s.surface(Slot::Bar(Island::Apps)).filter(|_| s.side == Side::Here)?;
+            let r = bar.page.out.sprites.iter().find(|p| p.key == id)?.r;
+            // Without the room for the number.
+            let r = rect(r.x + ROOM, r.y + ROOM, r.w - 2.0 * ROOM, r.h - ROOM).offset(bar.rect.x, bar.rect.y);
+            let k = s.scale;
+            Some(rect(r.x * k + s.m.x as f32, r.y * k + s.m.y as f32, r.w * k, r.h * k))
+        };
+        self.screen(monitor).and_then(on).or_else(|| self.screens.iter().find_map(on))
+    }
+    /// Where Windows should let each window go when it is minimised, and come from.
+    fn icons(&self) -> Vec<(isize, [i16; 4])> {
+        let one = |w: &wins::Win| {
+            let r = self.icon_place(self.st.owner.get(&w.hwnd)?, w.monitor)?;
+            Some((w.hwnd, [r.x, r.y, r.right(), r.bottom()].map(|v| v as i16)))
+        };
+        self.st.wins.iter().filter_map(one).collect()
     }
     /// The icon hops until the app has a new window, or it takes too long.
     pub fn starts(&mut self, id: &str) {
