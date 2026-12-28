@@ -73,9 +73,17 @@ pub fn install() -> Done {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let (from, to) = (exe(), home().join("smooth.exe"));
     if from != to {
-        stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
-        std::fs::copy(&from, &to).map_err(wrong)?;
+        // Whatever goes wrong with the copy goes wrong while the old one still runs.
+        crate::update::bring(&from, &to).map_err(wrong)?;
+        if let Err(e) = stop(&to).and_then(|_| crate::update::put(&to).map_err(wrong)) {
+            // Nobody should be left without a bar.
+            if to.exists() {
+                let _ = Command::new(&to).spawn();
+            }
+            crate::update::clean_beside(&to);
+            return Err(e);
+        }
     }
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;

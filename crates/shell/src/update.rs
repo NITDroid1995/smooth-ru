@@ -124,6 +124,30 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
         e.to_string()
     })
 }
+/// Have a program ready next to the one it is going to replace, while that one still runs.
+pub fn bring(from: &Path, to: &Path) -> std::io::Result<()> {
+    make_room(&new(to), Duration::from_secs(5));
+    std::fs::copy(from, new(to)).map(drop)
+}
+/// Put it in place. Somebody may be reading the old file at that moment, such as whoever looks for viruses. Then Windows lets nobody
+/// write to it (error 1224) or delete it, but it can be renamed.
+pub fn put(to: &Path) -> std::io::Result<()> {
+    let (new, old) = (new(to), old(to));
+    if to.exists() {
+        make_room(&old, Duration::from_secs(5));
+        let since = Instant::now();
+        while let Err(e) = std::fs::rename(to, &old) {
+            if since.elapsed() > Duration::from_secs(5) {
+                return Err(e);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    std::fs::rename(&new, to).inspect_err(|_| drop(std::fs::rename(&old, to)))?;
+    // If it is still being read, it goes after the next start.
+    let _ = std::fs::remove_file(old);
+    Ok(())
+}
 /// Right after an update the program before it still watches over this one, and Windows keeps the file of whatever is running.
 fn make_room(old: &Path, time: Duration) {
     let since = Instant::now();
@@ -216,6 +240,46 @@ mod tests {
         make_room(&old, Duration::from_secs(20));
         assert!(!old.exists());
         t.join().unwrap();
+    }
+    /// While somebody reads the installed file, it cannot be written to, and installing has to work all the same.
+    #[test]
+    fn installs_over_a_file_somebody_reads() {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, FILE_MAP_READ, PAGE_READONLY};
+        let dir = std::env::temp_dir().join(format!("smooth-install-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("downloaded.exe"), dir.join("smooth.exe"));
+        std::fs::write(&from, "the new one").unwrap();
+        std::fs::write(&to, "the old one, which is longer").unwrap();
+        let f = std::fs::File::open(&to).unwrap();
+        let (map, view) = unsafe {
+            let m = CreateFileMappingW(HANDLE(f.as_raw_handle()), None, PAGE_READONLY, 0, 0, None).unwrap();
+            (m, MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0))
+        };
+        drop(f);
+        assert_eq!(std::fs::copy(&from, &to).unwrap_err().raw_os_error(), Some(1224), "what used to happen");
+        bring(&from, &to).unwrap();
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "the old one, which is longer", "nothing has changed yet");
+        put(&to).unwrap();
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "the new one");
+        // And once more, with the file from before still being read.
+        std::fs::write(&from, "the newest one").unwrap();
+        let end = std::thread::spawn({
+            let (map, view) = (map.0 as usize, view.Value as usize);
+            move || unsafe {
+                std::thread::sleep(Duration::from_millis(300));
+                let _ = UnmapViewOfFile(windows::Win32::System::Memory::MEMORY_MAPPED_VIEW_ADDRESS { Value: view as _ });
+                let _ = CloseHandle(HANDLE(map as _));
+            }
+        });
+        bring(&from, &to).unwrap();
+        put(&to).unwrap();
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "the newest one");
+        end.join().unwrap();
+        clean_beside(&to);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
     /// Something that is not the program must leave the running one alone.
     #[test]
