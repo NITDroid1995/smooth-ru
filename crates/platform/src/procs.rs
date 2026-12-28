@@ -264,7 +264,11 @@ pub fn serve(args: &[String]) -> i32 {
 }
 fn alive(pid: u32, born: u64) -> bool {
     unsafe {
-        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let p = match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(p) => p,
+            // One that may not be looked at is there all the same.
+            Err(e) => return e.code() == ERROR_ACCESS_DENIED.to_hresult(),
+        };
         let ((mut a, mut b, mut k, mut u), mut code) = (Default::default(), 0);
         let same = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u).is_ok() && crate::stats::ft(a) == born;
         let runs = GetExitCodeProcess(p, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
@@ -476,6 +480,9 @@ mod tests {
         assert_eq!(one.wait().unwrap().code(), Some(1));
         assert!(two.try_wait().unwrap().is_none(), "somebody else's number");
         assert_eq!(serve(&[format!("{}:{}", needed.pid, needed.born)]), 1);
+        // Few may look at this one, and it always runs.
+        let closed = l.procs.iter().find(|p| p.exe.to_lowercase().ends_with("csrss.exe")).unwrap();
+        assert!(alive(closed.pid, closed.born) && !alive(one.id(), born(one.id())));
         two.kill().unwrap();
         two.wait().unwrap();
     }
