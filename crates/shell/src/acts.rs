@@ -537,6 +537,21 @@ impl App {
         }
         self.dirty |= topic::NOTES;
     }
+    /// An icon that does not hear a click from us: open the program it belongs to.
+    fn open_for(&mut self, t: &tray::Icon) {
+        let apps: Vec<(&str, &str)> = self.st.apps.iter().map(|a| (a.name.as_str(), a.target.as_str())).collect();
+        match smooth_core::tasks::of_icon(&tray::owner_exe(t), &t.tip, &apps).map(|i| self.st.apps[i].id.clone()) {
+            Some(id) if !self.open_windows_of(&id).is_empty() => self.show(&id),
+            Some(id) => self.launch(id, false),
+            None => {
+                let what = crate::said("This program only listens to the taskbar of Windows", "Эта программа слушается только панель задач Windows");
+                self.say(if t.tip.is_empty() { tr("That did not work") } else { &t.tip }, what);
+            }
+        }
+    }
+    fn open_windows_of(&self, id: &str) -> Vec<isize> {
+        self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect()
+    }
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.
         if let (Some(t), Some(screen)) = (self.st.tray.get(i).cloned(), self.screen(at.monitor)) {
@@ -547,7 +562,9 @@ impl App {
             if c == tray::Click::Right || self.shown.panel.is_none() {
                 self.begin_tray_menu(screen.input, t.hwnd, tray::owner_pid(&t));
             }
-            tray::click(&t, c, x, y, RECT { left, top, right, bottom });
+            if !tray::click(&t, c, x, y, RECT { left, top, right, bottom }) {
+                self.open_for(&t);
+            }
         }
     }
     pub fn copy(&self, t: &str) -> bool {

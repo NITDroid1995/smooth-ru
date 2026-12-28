@@ -64,6 +64,45 @@ pub fn talks(app: &str) -> bool {
     low == "max" || low.split(|c: char| !c.is_alphanumeric()).any(|w| THEY.contains(&w))
 }
 
+/// The app an icon in the background belongs to: the one that is that program, or else the one with the shortest name that has
+/// a telling word of the icon in it. `apps` are names and targets.
+pub fn of_icon(exe: &str, tip: &str, apps: &[(&str, &str)]) -> Option<usize> {
+    // Words that every other program has too.
+    const PLAIN: &[&str] = &[
+        "settings",
+        "настройки",
+        "параметры",
+        "panel",
+        "панель",
+        "control",
+        "управления",
+        "service",
+        "служба",
+        "client",
+        "клиент",
+        "container",
+        "display",
+        "windows",
+        "audio",
+        "microsoft",
+        "system",
+        "update",
+        "helper",
+        "tray",
+        "host",
+        "launcher",
+    ];
+    let file = |t: &str| t.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase();
+    if let Some(i) = apps.iter().position(|a| !exe.is_empty() && file(a.1) == exe) {
+        return Some(i);
+    }
+    let words = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 4).map(str::to_string).collect::<Vec<_>>();
+    let telling: Vec<String> = words(tip).into_iter().chain(words(exe.trim_end_matches(".exe"))).filter(|w| !PLAIN.contains(&w.as_str())).collect();
+    let removes = |n: &str| ["uninstall", "деинсталл", "удалить", "удаление"].iter().any(|u| n.to_lowercase().contains(u));
+    let fits = |a: &(&str, &str)| !removes(a.0) && words(a.0).iter().any(|w| telling.contains(w));
+    apps.iter().enumerate().filter(|(_, a)| fits(a)).min_by_key(|(_, a)| a.0.chars().count()).map(|(i, _)| i)
+}
+
 /// Apps that had no window and have one now.
 pub fn opened<'a>(before: &'a [Task], now: &'a [Task]) -> impl Iterator<Item = &'a Task> {
     now.iter().filter(|t| !t.windows.is_empty() && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty()))
@@ -197,6 +236,24 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_app_of_an_icon() {
+        let apps = [
+            ("Настройки", ""),
+            ("NVIDIA Control Panel", ""),
+            ("Uninstall NVIDIA", r"C:\NVIDIA\un.exe"),
+            ("NVIDIA App", ""),
+            ("FACEIT AC", r"C:\Program Files\FACEIT AC\faceitclient.exe"),
+            ("Steam Support Center", ""),
+            ("Steam", r"C:\Steam\Steam.exe"),
+        ];
+        let of = |exe, tip| of_icon(exe, tip, &apps).map(|i| apps[i].0);
+        assert_eq!(of("nvdisplay.container.exe", "Настройки NVIDIA"), Some("NVIDIA App"));
+        assert_eq!(of("faceitclient.exe", ""), Some("FACEIT AC"));
+        assert_eq!(of("steam.exe", "Steam — синхронизация"), Some("Steam"));
+        assert_eq!(of("kordon.exe", "Настройки"), None);
+        assert_eq!(of("", ""), None);
+    }
     #[test]
     fn messages_that_wait() {
         for (title, app, n) in [

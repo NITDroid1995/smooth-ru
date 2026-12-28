@@ -52,14 +52,17 @@ fn pin_key(r: &Request, by_guid: bool) -> String {
     if by_guid {
         return format!("guid:{:032x}", r.guid);
     }
-    let h = hwnd(r.hwnd);
+    icon_key(r.hwnd, r.uid)
+}
+fn icon_key(window: isize, uid: u32) -> String {
+    let h = hwnd(window);
     if let Some(path) = crate::util::process_path(crate::wins::pid(h)) {
-        return format!("app:{}:{}", crate::util::file_stem(&path).to_lowercase(), r.uid);
+        return format!("app:{}:{uid}", crate::util::file_stem(&path).to_lowercase());
     }
     // A higher-integrity process may not allow a query for its executable.
     let mut name = [0u16; 256];
     let len = unsafe { GetClassNameW(h, &mut name) };
-    format!("class:{}:{}", String::from_utf16_lossy(&name[..len as usize]), r.uid)
+    format!("class:{}:{uid}", String::from_utf16_lossy(&name[..len as usize]))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -257,6 +260,121 @@ struct Host {
     icons: Vec<Icon>,
     post: Post<Event>,
     restart: Restart,
+    known: Vec<Known>,
+    /// How often the timer has come since the taskbar is this one.
+    age: u32,
+}
+
+/// What a program wants to hear when its icon is clicked. Explorer does not tell, so it is remembered for the next time.
+#[derive(Clone, Debug, PartialEq)]
+struct Known {
+    exe: String,
+    uid: u32,
+    callback: u32,
+    version: u32,
+}
+impl Known {
+    fn file() -> std::path::PathBuf {
+        crate::util::data_dir().join("tray.txt")
+    }
+    fn read(s: &str) -> Vec<Known> {
+        let one = |l: &str| {
+            let mut p = l.split('\t');
+            let exe = p.next().filter(|e| !e.is_empty())?.to_string();
+            let mut n = || p.next()?.parse().ok();
+            Some(Known { exe, uid: n()?, callback: n()?, version: n()? })
+        };
+        s.lines().filter_map(one).collect()
+    }
+    fn write(all: &[Known]) -> String {
+        all.iter().map(|k| format!("{}\t{}\t{}\t{}\n", k.exe, k.uid, k.callback, k.version)).collect()
+    }
+    /// Whether this is news.
+    fn learn(all: &mut Vec<Known>, i: &Icon, exe: String) -> bool {
+        if i.callback == 0 || i.guid != 0 || exe.is_empty() {
+            return false;
+        }
+        let new = Known { exe, uid: i.uid, callback: i.callback, version: i.version };
+        match all.iter_mut().find(|k| k.exe == new.exe && k.uid == new.uid) {
+            Some(k) if *k == new => return false,
+            Some(k) => *k = new,
+            None => all.push(new),
+        }
+        true
+    }
+}
+
+/// The file names of all processes, in small letters. Also of those that let nobody look at them.
+fn processes() -> std::collections::HashMap<u32, String> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut out = std::collections::HashMap::new();
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut p = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut p).is_ok();
+        while more {
+            out.insert(p.th32ProcessID, text(&p.szExeFile).to_lowercase());
+            more = Process32NextW(s, &mut p).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    out
+}
+/// All windows at the top, and those that are only there for messages, where many programs have their icon.
+fn all_windows() -> Vec<HWND> {
+    let mut out = vec![];
+    unsafe {
+        for parent in [None, Some(HWND_MESSAGE)] {
+            let mut last = None;
+            while let Ok(h) = FindWindowExW(parent, last, None, None) {
+                out.push(h);
+                last = Some(h);
+                if out.len() > 20_000 {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+/// The icons Explorer has and we do not. Programs that were there first are asked to send theirs again, but those of the system
+/// and of administrators do not listen to us. Windows remembers what every icon looked like, and Explorer says whether it
+/// has the one of a window. Must not be called while `HOST` is borrowed: the question comes by our own window.
+fn unheard(have: &[Icon], known: &[Known]) -> Vec<Icon> {
+    use crate::util::{reg_bytes, reg_keys, reg_text, reg_u32};
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+    const KEY: &str = r"Control Panel\NotifyIconSettings";
+    let names = processes();
+    let windows: Vec<(HWND, &str)> = all_windows().into_iter().filter_map(|h| Some((h, names.get(&window_pid(id(h)))?.as_str()))).collect();
+    let mut out: Vec<Icon> = vec![];
+    for k in reg_keys(HKEY_CURRENT_USER, KEY) {
+        let at = format!("{KEY}\\{k}");
+        let Some(path) = reg_text(HKEY_CURRENT_USER, &at, "ExecutablePath") else { continue };
+        let Some(uid) = reg_u32(HKEY_CURRENT_USER, &at, "UID") else { continue };
+        let exe = path.rsplit('\\').next().unwrap_or("").to_lowercase();
+        let own = |h: isize| names.get(&window_pid(h)).is_some_and(|n| *n == exe);
+        if have.iter().chain(&out).any(|i| i.uid == uid && own(i.hwnd)) {
+            continue;
+        }
+        let there = windows.iter().filter(|w| w.1 == exe).map(|w| w.0).find(|h| {
+            let who = NOTIFYICONIDENTIFIER { cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32, hWnd: *h, uID: uid, guidItem: GUID::zeroed() };
+            unsafe { Shell_NotifyIconGetRect(&who) }.is_ok()
+        });
+        let Some(h) = there else { continue };
+        let image = reg_bytes(HKEY_CURRENT_USER, &at, "IconSnapshot").and_then(|b| image::decode(&b, 64).ok());
+        let how = known.iter().find(|k| k.exe == exe && k.uid == uid);
+        out.push(Icon {
+            hwnd: id(h),
+            uid,
+            pin_key: icon_key(id(h), uid),
+            tip: reg_text(HKEY_CURRENT_USER, &at, "InitialTooltip").unwrap_or_default(),
+            image: image.map(Into::into),
+            callback: how.map_or(0, |k| k.callback),
+            version: how.map_or(0, |k| k.version),
+            ..Default::default()
+        });
+    }
+    out
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -426,6 +544,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     match apply(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _)), |i| host.restart.remember(&i, window_pid)) {
                         Some(changed) => {
                             ok = LRESULT(1);
+                            if let Some(i) = host.icons.iter().find(|i| i.hwnd == r.hwnd && i.uid == r.uid) {
+                                let news = i.callback != 0 && !host.known.iter().any(|k| (k.uid, k.callback, k.version) == (i.uid, i.callback, i.version));
+                                if news && Known::learn(&mut host.known, i, processes().remove(&window_pid(i.hwnd)).unwrap_or_default()) {
+                                    let _ = smooth_core::store::write_atomic(&Known::file(), Known::write(&host.known).as_bytes());
+                                }
+                            }
                             if changed {
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
@@ -454,11 +578,31 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     let host = host.as_mut()?;
                     let n = host.icons.len();
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
+                    if bar != host.restart.bar {
+                        host.age = 0;
+                    }
+                    host.age += 1;
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
                 });
                 if let Some((p, i)) = dead {
                     p(Event::Icons(i));
+                }
+                // Those who listen have answered by then.
+                let look = HOST.with_borrow(|host| host.as_ref().filter(|host| matches!(host.age, 2 | 10 | 45)).map(|host| (host.icons.clone(), host.known.clone())));
+                if let Some(more) = look.map(|(have, known)| unheard(&have, &known)).filter(|m| !m.is_empty()) {
+                    let now = HOST.with_borrow_mut(|host| {
+                        let host = host.as_mut()?;
+                        for i in more {
+                            if !host.icons.iter().any(|x| x.matches(0, i.hwnd, i.uid)) {
+                                host.icons.push(i);
+                            }
+                        }
+                        Some((host.post.clone(), host.icons.clone()))
+                    });
+                    if let Some((p, i)) = now {
+                        p(Event::Icons(i));
+                    }
                 }
                 for owner in ask {
                     let _ = PostMessageW(Some(hwnd(owner)), RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
@@ -490,7 +634,8 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], post, restart: Restart::default() }));
+        let known = Known::read(&std::fs::read_to_string(Known::file()).unwrap_or_default());
+        HOST.set(Some(Host { icons: vec![], post, restart: Restart::default(), known, age: 0 }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -538,11 +683,15 @@ pub enum Click {
     Middle,
 }
 
-/// Tell the icon's owner it was clicked at a point on screen. `place`: where the icon itself is.
-pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
+/// Tell the icon's owner it was clicked at a point on screen. `place`: where the icon itself is. `false`: it cannot be told,
+/// because nobody knows how, or because it runs as administrator and does not listen to us.
+pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) -> bool {
     unsafe {
-        if i.callback == 0 || !IsWindow(Some(hwnd(i.hwnd))).as_bool() {
-            return;
+        if !IsWindow(Some(hwnd(i.hwnd))).as_bool() {
+            return true;
+        }
+        if i.callback == 0 {
+            return false;
         }
         *CLICKED.lock().unwrap() = Some(Clicked { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place });
         let mut pid = 0;
@@ -551,9 +700,11 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
         let modern = i.version >= 4;
         let send = |msg: u32| {
             let (w, l) = if modern { (((y as u16 as usize) << 16) | x as u16 as usize, ((i.uid << 16) | msg) as isize) } else { (i.uid as usize, msg as isize) };
-            let _ = SendNotifyMessageW(hwnd(i.hwnd), i.callback, WPARAM(w), LPARAM(l));
+            SendNotifyMessageW(hwnd(i.hwnd), i.callback, WPARAM(w), LPARAM(l)).is_ok()
         };
-        send(WM_MOUSEMOVE);
+        if !send(WM_MOUSEMOVE) {
+            return false;
+        }
         match c {
             Click::Left => {
                 send(WM_LBUTTONDOWN);
@@ -578,10 +729,15 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
                 send(WM_MBUTTONUP);
             }
         }
+        true
     }
 }
 fn window_pid(w: isize) -> u32 {
     crate::wins::pid(hwnd(w))
+}
+/// The file name of the program an icon belongs to, in small letters.
+pub fn owner_exe(i: &Icon) -> String {
+    processes().remove(&window_pid(i.hwnd)).unwrap_or_default()
 }
 pub fn owner_pid(i: &Icon) -> u32 {
     window_pid(i.hwnd)
@@ -593,6 +749,19 @@ pub fn double_click_time() -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn remembers_how_to_click() {
+        let i = |uid, callback, version| Icon { hwnd: 7, uid, callback, version, ..Default::default() };
+        let mut all = vec![];
+        assert!(Known::learn(&mut all, &i(1051, 0x8001, 0), "nvidia.exe".into()));
+        assert!(!Known::learn(&mut all, &i(1051, 0x8001, 0), "nvidia.exe".into()));
+        assert!(Known::learn(&mut all, &i(1051, 0x8001, 4), "nvidia.exe".into()));
+        assert!(!Known::learn(&mut all, &i(1, 0, 4), "nvidia.exe".into()) && !Known::learn(&mut all, &i(1, 5, 4), String::new()));
+        assert!(Known::learn(&mut all, &i(1, 0x400, 3), "steam.exe".into()));
+        assert_eq!(Known::read(&Known::write(&all)), all);
+        assert_eq!((all.len(), all[0].version), (2, 4));
+        assert_eq!(Known::read("a.exe\t1\t2\nnonsense\n\t1\t2\t3\nb.exe\t1\t2\t-3\n"), []);
+    }
     fn wire(what: u32, uid: u32, flags: u32, tip: &str) -> Vec<u8> {
         let mut b = vec![0u8; 8 + 956];
         let mut put = |at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
