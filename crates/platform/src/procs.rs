@@ -1,0 +1,385 @@
+//! The processes of the computer and how to end one. Read only while something shows them.
+use crate::util::text;
+use smooth_core::procs::{needed, Proc};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use windows::core::*;
+use windows::Wdk::System::SystemInformation::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Performance::*;
+use windows::Win32::System::Threading::*;
+
+/// The beginning of what `NtQuerySystemInformation` writes about each process, in 64-bit Windows since 7.
+/// One question answers for all of them, those of the system included, and none has to be opened for it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Raw {
+    /// Bytes to the next one, 0 for the last.
+    next: u32,
+    threads: u32,
+    /// What Task Manager calls memory: in use, and not shared with others.
+    own_memory: i64,
+    _faults: [u32; 2],
+    _cycles: u64,
+    born: i64,
+    user: i64,
+    kernel: i64,
+    name_bytes: u16,
+    _name_room: u16,
+    name: *const u16,
+    _priority: i32,
+    pid: usize,
+    parent: usize,
+    handles: u32,
+    _session: u32,
+    _key: usize,
+    /// Addresses, page faults, working sets, pools, pages and how often something was read or written.
+    _more: [u64; 15],
+    read: i64,
+    written: i64,
+    _other: i64,
+}
+
+/// The computer at one moment.
+#[derive(Clone, Debug, Default)]
+pub struct Look {
+    pub procs: Vec<Proc>,
+    pub threads: u32,
+    pub handles: u32,
+}
+
+#[derive(Default)]
+pub struct Watch {
+    /// When it started, how long it has worked, how much it has read and written: by its number.
+    seen: HashMap<u32, (u64, u64, u64)>,
+    /// Where it is, asked only once.
+    paths: HashMap<(u32, u64), String>,
+    /// The letters of the disks and what the kernel calls them.
+    disks: Vec<(String, String)>,
+    total: u64,
+    at: Option<Instant>,
+    room: Vec<u64>,
+}
+
+impl Watch {
+    /// Old numbers say nothing about the last second.
+    pub fn forget(&mut self) {
+        *self = Watch::default();
+    }
+
+    pub fn look(&mut self) -> Look {
+        let now = Instant::now();
+        if self.at.is_some_and(|t| now - t > Duration::from_secs(5)) {
+            (self.seen, self.at) = Default::default();
+        }
+        let total = crate::stats::cpu_times().1;
+        let Some(bytes) = self.ask() else { return Look::default() };
+        let (dt, secs) = (total.saturating_sub(self.total), self.at.map_or(0.0, |t| (now - t).as_secs_f64()));
+        let windows = std::env::var("SystemRoot").unwrap_or_default();
+        if self.disks.is_empty() {
+            self.disks = disks();
+        }
+        let (mut out, mut seen, mut paths) = (Look::default(), HashMap::with_capacity(self.seen.len() + 16), HashMap::with_capacity(self.paths.len() + 16));
+        let start = self.room.as_ptr() as *const u8;
+        let mut at = 0;
+        while at + size_of::<Raw>() <= bytes {
+            // Windows keeps every entry on a multiple of eight.
+            let r = unsafe { *(start.add(at) as *const Raw) };
+            let pid = r.pid as u32;
+            out.threads += r.threads;
+            out.handles += r.handles;
+            // Number 0 is the processor doing nothing.
+            if pid != 0 {
+                let name = if r.name.is_null() { String::new() } else { String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(r.name, r.name_bytes as usize / 2) }) };
+                let (born, used, moved) = (r.born as u64, (r.user + r.kernel) as u64, (r.read + r.written) as u64);
+                let was = self.seen.get(&pid).copied();
+                let same = was.filter(|w| w.0 == born);
+                seen.insert(pid, (born, used, moved));
+                let path = self.paths.remove(&(pid, born)).unwrap_or_else(|| path(pid).or_else(|| path_from_outside(pid, &self.disks)).unwrap_or_default());
+                let known = Some(path.as_str()).filter(|p| !p.is_empty());
+                out.procs.push(Proc {
+                    pid,
+                    parent: r.parent as u32,
+                    born,
+                    cpu: crate::stats::process_cpu(was.map(|w| (w.0, w.1)), born, used, dt),
+                    memory: r.own_memory.max(0) as u64,
+                    io: same.filter(|_| secs > 0.0).map_or(0.0, |w| moved.saturating_sub(w.2) as f64 / secs),
+                    needed: needed(&name, pid, known, &windows),
+                    exe: known.map_or(name, String::from),
+                });
+                paths.insert((pid, born), path);
+            }
+            if r.next == 0 {
+                break;
+            }
+            at += r.next as usize;
+        }
+        (self.seen, self.paths, self.total, self.at) = (seen, paths, total, Some(now));
+        out
+    }
+
+    /// How many bytes were written into the room for them.
+    fn ask(&mut self) -> Option<usize> {
+        for _ in 0..6 {
+            let mut n = 0;
+            let size = self.room.len() * 8;
+            let r = unsafe { NtQuerySystemInformation(SystemProcessInformation, self.room.as_mut_ptr() as _, size as u32, &mut n) };
+            if r.is_ok() {
+                return Some((n as usize).min(size));
+            }
+            if r != STATUS_INFO_LENGTH_MISMATCH {
+                return None;
+            }
+            // Some more, for what starts until the next try.
+            self.room.resize(n as usize / 8 + 8192, 0);
+        }
+        None
+    }
+}
+
+fn path(pid: u32) -> Option<String> {
+    let mut b = [0u16; 1024];
+    let mut n = b.len() as u32;
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let r = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n);
+        let _ = CloseHandle(p);
+        r.ok().map(|_| text(&b[..n as usize]))
+    }
+}
+
+/// The same for services, which do not let us open them. Windows tells the name of the file anyway, the way the kernel writes it.
+fn path_from_outside(pid: u32, disks: &[(String, String)]) -> Option<String> {
+    #[repr(C)]
+    struct Ask {
+        pid: usize,
+        name: UNICODE_STRING,
+    }
+    const BY_NUMBER: SYSTEM_INFORMATION_CLASS = SYSTEM_INFORMATION_CLASS(88);
+    let mut b = [0u16; 1024];
+    let mut ask = Ask { pid: pid as usize, name: UNICODE_STRING { Length: 0, MaximumLength: size_of_val(&b) as u16, Buffer: PWSTR(b.as_mut_ptr()) } };
+    unsafe { NtQuerySystemInformation(BY_NUMBER, &mut ask as *mut _ as _, size_of::<Ask>() as u32, std::ptr::null_mut()) }.ok().ok()?;
+    let n = ask.name.Length as usize / 2;
+    with_letter(&String::from_utf16_lossy(b.get(..n)?), disks)
+}
+/// `\Device\HarddiskVolume3\Windows` → `C:\Windows`.
+fn with_letter(path: &str, disks: &[(String, String)]) -> Option<String> {
+    disks.iter().find_map(|(letter, name)| Some(format!("{letter}{}", path.strip_prefix(name.as_str()).filter(|r| r.starts_with('\\'))?)))
+}
+fn disks() -> Vec<(String, String)> {
+    let name = |letter: &String| {
+        let mut b = [0u16; 512];
+        let n = unsafe { windows::Win32::Storage::FileSystem::QueryDosDeviceW(&HSTRING::from(letter), Some(&mut b)) };
+        (n > 0).then(|| text(&b))
+    };
+    crate::stats::fixed().into_iter().map(|l| format!("{l}:")).filter_map(|l| name(&l).map(|n| (l, n))).collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    Done,
+    /// It had ended by itself, or its number belongs to somebody else now.
+    Gone,
+    /// It runs with more rights than we have.
+    Denied,
+}
+/// End exactly the process that was shown, and no other that got its number since.
+pub fn end(pid: u32, born: u64) -> End {
+    unsafe {
+        let p = match OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(p) => p,
+            Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => return End::Denied,
+            Err(_) => return End::Gone,
+        };
+        let (mut a, mut b, mut k, mut u) = Default::default();
+        let same = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u).is_ok() && crate::stats::ft(a) == born;
+        let r = match () {
+            _ if !same => End::Gone,
+            _ if TerminateProcess(p, 1).is_ok() => End::Done,
+            // It says no to those that are about to be gone, too.
+            _ if WaitForSingleObject(p, 0) == WAIT_OBJECT_0 => End::Gone,
+            _ => End::Denied,
+        };
+        let _ = CloseHandle(p);
+        r
+    }
+}
+/// The same with the rights of an administrator. Windows asks the user first; `false` if they say no or it did not help.
+/// Blocks until then.
+pub fn end_as_admin(all: &[(u32, u64)]) -> bool {
+    // While we hold on to a process, nobody else gets its number, however long the question stays open.
+    let held: Vec<(u32, HANDLE)> = all.iter().filter_map(|&(pid, born)| hold(pid, born).map(|h| (pid, h))).collect();
+    let mut done = !held.is_empty();
+    if done {
+        let tool = std::env::var("SystemRoot").unwrap_or_default() + r"\System32\taskkill.exe";
+        let list: String = held.iter().map(|p| format!(" /PID {}", p.0)).collect();
+        done = crate::util::run_hidden(&tool, &format!("/F{list}"), true);
+    }
+    let alive = |h: HANDLE| {
+        let mut code = 0;
+        unsafe { GetExitCodeProcess(h, &mut code) }.is_ok() && code == STILL_ACTIVE.0 as u32
+    };
+    for _ in 0..30 {
+        if !done || !held.iter().any(|p| alive(p.1)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    done &= !held.iter().any(|p| alive(p.1));
+    for p in held {
+        let _ = unsafe { CloseHandle(p.1) };
+    }
+    done
+}
+fn hold(pid: u32, born: u64) -> Option<HANDLE> {
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut a, mut b, mut k, mut u) = Default::default();
+        if GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u).is_ok() && crate::stats::ft(a) == born {
+            return Some(p);
+        }
+        let _ = CloseHandle(p);
+        None
+    }
+}
+
+/// How busy the graphics card is. Windows counts it per process and part of the card.
+pub struct Gpu {
+    query: PDH_HQUERY,
+    counter: PDH_HCOUNTER,
+    room: Vec<u64>,
+}
+impl Gpu {
+    pub fn new() -> Option<Gpu> {
+        let mut g = Gpu { query: Default::default(), counter: Default::default(), room: vec![] };
+        unsafe {
+            if PdhOpenQueryW(None, 0, &mut g.query) != 0 {
+                return None;
+            }
+            // Dropping it closes the query.
+            if PdhAddEnglishCounterW(g.query, w!(r"\GPU Engine(*)\Utilization Percentage"), 0, &mut g.counter) != 0 {
+                return None;
+            }
+            PdhCollectQueryData(g.query);
+        }
+        Some(g)
+    }
+    /// 0–1, or nothing before there are two readings to compare.
+    pub fn busy(&mut self) -> Option<f32> {
+        unsafe {
+            if PdhCollectQueryData(self.query) != 0 {
+                return None;
+            }
+            let (mut size, mut n) = (0, 0);
+            PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut n, None);
+            self.room.resize(size as usize / 8 + 1, 0);
+            let list = self.room.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+            if size == 0 || PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, &mut size, &mut n, Some(list)) != 0 {
+                return None;
+            }
+            let all = std::slice::from_raw_parts(list, n as usize).iter();
+            Some(busiest(all.filter(|i| i.FmtValue.CStatus == 0).map(|i| (i.szName.to_string().unwrap_or_default(), i.FmtValue.Anonymous.doubleValue))))
+        }
+    }
+}
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        unsafe {
+            PdhCloseQuery(self.query);
+        }
+    }
+}
+/// The load of the busiest part, as Task Manager has it. Names are like `pid_812_luid_0x0_0xD1F3_phys_0_eng_3_engtype_3D`.
+fn busiest(all: impl Iterator<Item = (String, f64)>) -> f32 {
+    let mut parts: HashMap<String, f64> = HashMap::new();
+    for (name, v) in all {
+        let part = name.find("luid").map_or("", |i| &name[i..]);
+        *parts.entry(part.to_string()).or_default() += v;
+    }
+    (parts.into_values().fold(0.0, f64::max) / 100.0).clamp(0.0, 1.0) as f32
+}
+
+/// The names of the processor and the graphics card.
+pub fn hardware() -> (String, String) {
+    use windows::Win32::Graphics::Dxgi::*;
+    let cpu = crate::util::reg_text(windows::Win32::System::Registry::HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString").unwrap_or_default();
+    let gpu = unsafe {
+        // The first one is where the main screen is.
+        let first = || -> Result<String> { Ok(text(&CreateDXGIFactory1::<IDXGIFactory1>()?.EnumAdapters1(0)?.GetDesc1()?.Description)) };
+        first().unwrap_or_default()
+    };
+    (cpu.split_whitespace().collect::<Vec<_>>().join(" "), gpu)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_layout_is_the_one_of_windows() {
+        assert_eq!(size_of::<Raw>(), 256);
+        let r = std::mem::MaybeUninit::<Raw>::uninit();
+        let p = r.as_ptr();
+        let at = |q: *const u8| q as usize - p as usize;
+        unsafe {
+            assert_eq!(
+                [at(&raw const (*p).born as _), at(&raw const (*p).name as _), at(&raw const (*p).pid as _), at(&raw const (*p).handles as _), at(&raw const (*p).read as _)],
+                [32, 64, 80, 96, 232]
+            );
+        }
+    }
+    #[test]
+    fn this_process_is_among_them() {
+        let mut w = Watch::default();
+        let first = w.look();
+        let me = std::process::id();
+        let p = first.procs.iter().find(|p| p.pid == me).expect("this test runs, so it has to be there").clone();
+        assert!(p.exe.eq_ignore_ascii_case(&std::env::current_exe().unwrap().to_string_lossy()), "{}", p.exe);
+        assert!(p.memory > 100_000 && p.born > 0 && !p.needed);
+        assert!(first.procs.len() > 20 && first.threads > 100);
+        assert!(first.procs.iter().any(|p| p.exe.to_lowercase().contains("csrss") && p.needed));
+        // Half a second of work shows.
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(500) {
+            std::hint::black_box(t.elapsed());
+        }
+        let cpu = w.look().procs.iter().find(|p| p.pid == me).unwrap().cpu;
+        assert!(cpu > 0.0 && cpu <= 1.0, "{cpu}");
+    }
+    #[test]
+    fn a_path_without_opening_the_process() {
+        let me = std::process::id();
+        assert!(path_from_outside(me, &disks()).is_some_and(|p| path(me).is_some_and(|q| q.eq_ignore_ascii_case(&p))), "both ways lead to the same file");
+        let two = [("C:".to_string(), r"\Device\HarddiskVolume3".to_string()), ("D:".to_string(), r"\Device\HarddiskVolume31".to_string())];
+        assert_eq!(with_letter(r"\Device\HarddiskVolume31\a.exe", &two).as_deref(), Some(r"D:\a.exe"));
+        assert_eq!(with_letter(r"\Device\Mup\server\a.exe", &two), None);
+    }
+    #[test]
+    fn only_the_very_process_is_ended() {
+        use std::os::windows::process::CommandExt;
+        let mut child = std::process::Command::new("ping.exe").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().unwrap();
+        let all = Watch::default().look();
+        let p = all.procs.iter().find(|p| p.pid == child.id()).unwrap();
+        assert_eq!(end(p.pid, p.born + 1), End::Gone, "the same number, but another process");
+        assert!(child.try_wait().unwrap().is_none(), "it still runs");
+        assert_eq!(end(p.pid, p.born), End::Done);
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+    #[test]
+    fn a_number_is_held_only_for_its_process() {
+        let me = std::process::id();
+        let born = Watch::default().look().procs.iter().find(|p| p.pid == me).unwrap().born;
+        assert!(hold(me, born + 1).is_none());
+        let h = hold(me, born).unwrap();
+        unsafe { CloseHandle(h) }.unwrap();
+        // Nothing of it is there any more, so nobody is asked for anything.
+        assert!(!end_as_admin(&[(me, born + 1)]));
+    }
+    #[test]
+    fn the_busiest_part_of_the_card() {
+        let v = |n: &str, x| (n.to_string(), x);
+        let all = [v("pid_1_luid_0x0_0xA_phys_0_eng_0_engtype_3D", 20.0), v("pid_2_luid_0x0_0xA_phys_0_eng_0_engtype_3D", 15.0), v("pid_1_luid_0x0_0xA_phys_0_eng_5_engtype_VideoDecode", 30.0)];
+        assert_eq!(busiest(all.into_iter()), 0.35);
+        assert_eq!(busiest([v("pid_1_luid_a", 130.0)].into_iter()), 1.0);
+        assert_eq!(busiest(std::iter::empty()), 0.0);
+    }
+}

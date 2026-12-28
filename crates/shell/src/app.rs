@@ -24,7 +24,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -172,6 +172,8 @@ pub struct App {
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
     agents_at: Option<(u64, std::time::SystemTime)>,
+    /// How often the processes were read since our Task Manager opened, up to two.
+    looked: u8,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -306,6 +308,7 @@ impl App {
             walls: HashMap::new(),
             used_up: HashMap::new(),
             agents_at: None,
+            looked: 0,
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -508,14 +511,26 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let tasks = matches!(self.panel(), Some(What::Tasks(_)));
+        if !tasks && !self.st.procs.is_empty() {
+            // A few hundred lines nobody looks at any more, and the pictures of programs that are not on the bar.
+            let st = &mut self.st;
+            let mut icons = st.icons.borrow_mut();
+            let listed = st.procs.iter().map(|g| &g.exe).chain(st.startup.iter().flatten().map(|e| &e.exe));
+            for exe in listed.filter(|e| !st.tasks.iter().any(|t| t.id == **e)) {
+                icons.remove(exe);
+            }
+            drop(icons);
+            (st.procs, st.opened, st.startup, self.looked) = Default::default();
+        }
+        let stats = tasks || widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
                 Tick::Stats,
-                if self.st.cpu.len() < 2 {
+                if self.st.cpu.len() < 2 || tasks && self.looked < 2 {
                     250
-                } else if widget.is_some() {
+                } else if widget.is_some() || tasks {
                     1000
                 } else {
                     2000
@@ -580,9 +595,11 @@ impl App {
                 };
                 let bar = self.visible && !self.game && self.screens.iter().any(|s| s.side == Side::Here);
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
+                let tasks = matches!(self.panel(), Some(What::Tasks(_)));
                 let ask = StatsAsk {
-                    disks: widget == Some(Island::Disk) || disk_bar,
-                    disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
+                    tasks,
+                    disks: tasks || widget == Some(Island::Disk) || disk_bar,
+                    disk_activity: tasks || widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
                     top: match widget {
                         Some(Island::Memory) => Some(true),
                         Some(Island::Cpu) => Some(false),
@@ -758,7 +775,7 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
+                    if matches!(self.panel(), Some(What::Settings(_) | What::Tasks(_) | What::Welcome(_))) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
@@ -1041,21 +1058,40 @@ impl App {
                     self.after(Tick::Cover, 300);
                 }
             }
-            Msg::Stats(s, top) => {
-                st.cpu.push_back(s.cpu);
-                st.traffic.push_back((s.down as f32, s.up as f32));
-                while st.cpu.len() > 60 {
-                    st.cpu.pop_front();
+            Msg::Stats(s, m) => {
+                fn keep<T>(v: &mut VecDeque<T>, x: T) {
+                    v.push_back(x);
+                    while v.len() > 60 {
+                        v.pop_front();
+                    }
                 }
-                while st.traffic.len() > 60 {
-                    st.traffic.pop_front();
+                keep(&mut st.cpu, s.cpu);
+                keep(&mut st.traffic, (s.down as f32, s.up as f32));
+                keep(&mut st.memory, s.mem_used as f32 / s.mem_total.max(1) as f32);
+                if m.look.is_some() {
+                    keep(&mut st.disk, s.disks.iter().map(|d| d.busy).fold(0.0, f32::max));
+                    keep(&mut st.card, m.gpu.unwrap_or(0.0));
+                    st.gpu = m.gpu.or(st.gpu);
                 }
                 st.stats = s;
-                if let Some(t) = top {
+                if let Some(t) = m.top {
                     st.top = t;
+                }
+                if let Some(l) = m.look {
+                    self.looked(l);
                 }
                 self.dirty |= topic::STATS;
             }
+            Msg::Hardware(h) => {
+                st.hardware = h;
+                self.dirty |= topic::STATS;
+            }
+            Msg::Names(v) => {
+                st.names.extend(v);
+                self.dirty |= topic::STATS;
+            }
+            Msg::Startup(v, same) => self.startup(v, same),
+            Msg::Refused(name) => self.say(tr("Windows did not allow it"), &name),
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
@@ -1381,7 +1417,9 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        keys::TASKS.store(on && g.tasks_key, Relaxed);
+        keys::HOST.store(self.host, Relaxed);
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || g.tasks_key || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1555,7 +1593,7 @@ impl App {
         }
         self.covered = covered;
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && wins::fullscreen(front) == Some(p.monitor)) {
+        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_) | What::Tasks(_)) && wins::fullscreen(front) == Some(p.monitor)) {
             self.close(false);
         }
         self.aside();
@@ -1796,6 +1834,23 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
+            What::Tasks(p) => {
+                if self.st.hardware.0.is_empty() {
+                    jobs::hardware(&self.link);
+                }
+                match p {
+                    Tasks::Running => {
+                        self.st.drafts.insert(Field::Tasks, TextBox::default());
+                        self.set_field(Some(Field::Tasks));
+                    }
+                    Tasks::Startup => jobs::startup(&self.link),
+                    Tasks::Load => {}
+                }
+                if self.st.procs.is_empty() {
+                    self.looked = 0;
+                    self.later(Tick::Stats, 0);
+                }
+            }
             What::Settings(_) => {
                 let c = &self.st.cfg;
                 for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
@@ -1806,6 +1861,41 @@ impl App {
             }
             _ => {}
         }
+    }
+    /// What runs right now.
+    fn looked(&mut self, l: smooth_platform::procs::Look) {
+        if !matches!(self.panel(), Some(What::Tasks(_))) {
+            return;
+        }
+        self.looked = (self.looked + 1).min(2);
+        let st = &mut self.st;
+        (st.counts, st.up_for) = ((l.procs.len() as u32, l.threads, l.handles), util::up_for());
+        st.hung = st.wins.iter().filter(|w| wins::hung(w.hwnd)).map(|w| w.pid).collect();
+        // Whoever points at a line is about to press it, so it has to stay where it is.
+        let used = self.hover.is_some_and(|h| h.1 == Slot::Sheet) || self.focus.is_some_and(|f| f.1 == Slot::Sheet);
+        let still: Option<Vec<String>> = (used && self.looked > 1).then(|| st.procs.iter().map(|g| g.exe.clone()).collect());
+        st.procs = smooth_core::procs::group(l.procs);
+        let new: Vec<String> = st.procs.iter().map(|g| &g.exe).filter(|e| e.contains(":\\") && !st.names.contains_key(*e)).cloned().collect();
+        if !new.is_empty() {
+            for e in &new {
+                st.names.insert(e.clone(), util::file_stem(e));
+            }
+            jobs::describe_all(&self.link, new);
+        }
+        self.sort_tasks(still.as_deref());
+    }
+    pub fn sort_tasks(&mut self, still: Option<&[String]>) {
+        let mut v = std::mem::take(&mut self.st.procs);
+        smooth_core::procs::arrange(&mut v, self.st.by.0, self.st.by.1, still, |e| crate::views::tasks::name(&self.st, e));
+        self.st.procs = v;
+        self.dirty |= topic::STATS;
+    }
+    /// What starts with Windows. After a change every line stays where it is.
+    fn startup(&mut self, mut v: Vec<smooth_platform::startup::Entry>, same: bool) {
+        let old: Vec<_> = self.st.startup.iter().flatten().filter(|_| same).map(|e| e.place.clone()).collect();
+        v.sort_by_cached_key(|e| (old.iter().position(|p| *p == e.place).unwrap_or(old.len()), !e.on, e.name.to_lowercase()));
+        self.st.startup = Some(v);
+        self.dirty |= topic::VIEW;
     }
     /// Close what is open. `back`: return the keyboard to whoever had it.
     pub fn close(&mut self, back: bool) {
@@ -2222,7 +2312,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, (g.media_keys, g.tasks_key), g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();

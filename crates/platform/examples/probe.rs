@@ -79,12 +79,39 @@ fn main() {
             "stats" => {
                 let mut s = stats::Sampler::default();
                 s.sample(true, true);
-                s.top(5, false);
+                let mut w = procs::Watch::default();
+                w.look();
                 wait(500);
                 let t = Instant::now();
                 println!("{:?} in {:?}", s.sample(true, true), t.elapsed());
                 let t = Instant::now();
-                println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
+                println!("{:#?} in {:?}", stats::Sampler::top(w.look(), 4, false), t.elapsed());
+            }
+            "procs" => {
+                let mut w = procs::Watch::default();
+                println!("{:?}", procs::hardware());
+                let t = Instant::now();
+                w.look();
+                println!("the first look took {:?}", t.elapsed());
+                let t = Instant::now();
+                let mut g = procs::Gpu::new();
+                println!("asking for the card took {:?}", t.elapsed());
+                wait(1000);
+                let t = Instant::now();
+                let l = w.look();
+                println!("{} processes, {} threads, {} handles in {:?}", l.procs.len(), l.threads, l.handles, t.elapsed());
+                let t = Instant::now();
+                println!("card {:?} in {:?}", g.as_mut().map(|g| g.busy()), t.elapsed());
+                let mut v = smooth_core::procs::group(l.procs);
+                smooth_core::procs::arrange(&mut v, smooth_core::procs::By::Memory, false, None, util::file_stem);
+                for g in &v {
+                    println!("{:>5.1}% {:>6} MB {:>8.0} KB/s {} {} x{}", g.cpu * 100.0, g.memory >> 20, g.io / 1024.0, if g.needed() { "keep" } else { "    " }, util::file_stem(&g.exe), g.all.len());
+                }
+            }
+            "startup" => {
+                for e in startup::list() {
+                    println!("{} {} [{:?}] {}", if e.on { "on " } else { "off" }, e.name, e.place, e.exe);
+                }
             }
             "clip" => println!(
                 "{}",

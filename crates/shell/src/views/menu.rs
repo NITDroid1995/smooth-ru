@@ -95,7 +95,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
                 None,
-                i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
+                i(g::SPEED, tr("Task Manager"), Act::Open(What::Tasks(Tasks::Running))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
@@ -128,6 +128,24 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
             }
             rows
+        }
+        Menu::Program(exe) => {
+            let Some(p) = st.procs.iter().find(|p| p.exe == *exe) else { return vec![] };
+            let mut v = vec![];
+            if let Some(w) = st.wins.iter().find(|w| p.all.iter().any(|x| x.pid == w.pid)) {
+                v.push(i(g::WINDOW, crate::said("Go to its window", "Перейти к окну"), Act::Window(w.hwnd)));
+                v.extend(st.owner.get(&w.hwnd).map(|id| i(g::CLOSE, tr("Close all windows"), Act::CloseApp(id.clone()))));
+                v.push(None);
+            }
+            if exe.contains(":\\") {
+                v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(exe.clone())));
+                v.push(i(g::COPY, tr("Copy the path"), Act::Copy(exe.clone())));
+            }
+            if super::tasks::keeper(p).is_none() {
+                v.push(None);
+                v.push(bad(g::STOP, tr("End task"), Act::TaskEnd(exe.clone(), p.all.iter().map(|x| (x.pid, x.born)).collect())));
+            }
+            v
         }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };

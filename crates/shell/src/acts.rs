@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, media, net, notify, power, procs, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -123,6 +123,32 @@ impl App {
                 if !wins::end_task(pid) {
                     self.say(tr("Windows did not allow it"), "");
                 }
+            }
+            Act::TaskSort(by) => {
+                let (now, turned) = self.st.by;
+                self.st.by = (by, now == by && !turned);
+                self.sort_tasks(None);
+            }
+            Act::TaskOpen(exe) => {
+                if !self.st.opened.remove(&exe) {
+                    self.st.opened.insert(exe);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::TaskEnd(exe, all) => {
+                let denied: Vec<_> = all.into_iter().filter(|(pid, born)| procs::end(*pid, *born) == procs::End::Denied).collect();
+                if !denied.is_empty() {
+                    jobs::end_as_admin(&self.link, crate::views::tasks::name(&self.st, &exe), denied);
+                }
+                // Long enough for them to be gone.
+                self.after(Tick::Stats, 150);
+            }
+            Act::Startup(place, on) => {
+                if let Some(e) = self.st.startup.iter_mut().flatten().find(|e| e.place == place) {
+                    e.on = on;
+                }
+                jobs::set_startup(&self.link, place, on);
+                self.dirty |= topic::VIEW;
             }
             Act::Window(h) => {
                 self.close(false);
@@ -593,7 +619,7 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Tasks => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

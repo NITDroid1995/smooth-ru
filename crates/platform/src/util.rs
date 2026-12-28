@@ -48,6 +48,14 @@ pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 const EPOCH: i64 = 11_644_473_600;
+/// Seconds since Windows started.
+pub fn up_for() -> i64 {
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() as i64 / 1000 }
+}
+/// Now, the way Windows writes it down.
+pub fn filetime() -> u64 {
+    (now() + EPOCH) as u64 * 10_000_000
+}
 /// Seconds of local time for a moment in UTC, daylight saving included.
 pub fn to_local(utc: i64) -> i64 {
     unsafe {
@@ -100,6 +108,23 @@ pub fn reg_text(root: HKEY, path: &str, name: &str) -> Option<String> {
     let b = reg_bytes(root, path, name)?;
     Some(text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()))
 }
+/// The names of the values in a key.
+pub fn reg_values(root: HKEY, path: &str) -> Vec<String> {
+    let mut out = vec![];
+    unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut k).is_ok() {
+            // The longest name a value can have.
+            let (mut b, mut n) = (vec![0u16; 16_384], 16_384);
+            while RegEnumValueW(k, out.len() as u32, Some(PWSTR(b.as_mut_ptr())), &mut n, None, None, None, None).is_ok() {
+                out.push(String::from_utf16_lossy(&b[..n as usize]));
+                n = 16_384;
+            }
+            let _ = RegCloseKey(k);
+        }
+    }
+    out
+}
 /// Live host backdrop blur requires Windows 11 (build 22000+).
 pub fn win11() -> bool {
     reg_text(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|s| s.parse::<u32>().ok()).is_some_and(|b| b >= 22000)
@@ -110,6 +135,9 @@ pub fn reg_set_text(root: HKEY, path: &str, name: &str, value: &str) -> Result<(
 }
 pub fn reg_set_u32(root: HKEY, path: &str, name: &str, value: u32) -> Result<()> {
     unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_DWORD.0, Some(&value as *const _ as _), 4).ok() }
+}
+pub fn reg_set_bytes(root: HKEY, path: &str, name: &str, value: &[u8]) -> Result<()> {
+    unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_BINARY.0, Some(value.as_ptr() as _), value.len() as u32).ok() }
 }
 pub fn reg_delete(root: HKEY, path: &str, name: &str) {
     unsafe {
@@ -252,6 +280,10 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         let r = ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
         r.0 as isize > 32
     }
+}
+/// Run a tool nobody needs to see. As an administrator Windows asks first; `false` if the user says no.
+pub fn run_hidden(target: &str, args: &str, admin: bool) -> bool {
+    unsafe { ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), None, SW_HIDE).0 as isize > 32 }
 }
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {

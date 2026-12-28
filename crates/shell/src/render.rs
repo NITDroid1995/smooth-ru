@@ -165,6 +165,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Windows(id.into())
         }
         "carried" => What::Carried(61),
+        "tasks" | "tasks-open" | "tasks-search" | "tasks-load" | "tasks-startup" => {
+            running(st);
+            match name {
+                "tasks-open" => {
+                    st.opened.insert(r"C:\Windows\System32\notepad.exe".into());
+                }
+                "tasks-search" => {
+                    st.drafts.insert(Field::Tasks, TextBox::new(&t("Notepad")));
+                    st.field = Some(Field::Tasks);
+                }
+                _ => {}
+            }
+            What::Tasks(match name {
+                "tasks-load" => Tasks::Load,
+                "tasks-startup" => Tasks::Startup,
+                _ => Tasks::Running,
+            })
+        }
         "quick" => What::Quick(Quick::Main),
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
@@ -250,6 +268,61 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+/// An ordinary afternoon for our Task Manager. The files are ones every Windows has, for their pictures.
+fn running(st: &mut State) {
+    use smooth_core::procs::{arrange, group, Proc};
+    use smooth_platform::startup::{Entry, Place};
+    let mut all = vec![];
+    for (n, (exe, name, cpu, mb, io, times)) in [
+        (r"C:\Windows\System32\notepad.exe", "Notepad", 0.021, 1430, 3e5, 6),
+        (r"C:\Windows\System32\mspaint.exe", "Drawing", 0.184, 1960, 4.1e7, 1),
+        (r"C:\Windows\explorer.exe", "Explorer", 0.006, 214, 2e4, 1),
+        (r"C:\Windows\System32\SnippingTool.exe", "Snipping Tool", 0.0, 96, 0.0, 1),
+        (r"C:\Windows\System32\mstsc.exe", "Remote Desktop", 0.012, 312, 9e5, 2),
+        (r"C:\Windows\System32\charmap.exe", "Messages", 0.004, 455, 6e4, 3),
+        (r"C:\Windows\regedit.exe", "Backup", 0.0, 61, 0.0, 1),
+        (r"C:\Windows\System32\svchost.exe", "Services of Windows", 0.003, 388, 1e4, 68),
+        (r"C:\Windows\System32\dwm.exe", "Desktop Window Manager", 0.019, 122, 0.0, 1),
+        (r"C:\Windows\System32\cmd.exe", "Terminal", 0.0, 24, 0.0, 2),
+        (r"C:\Windows\hh.exe", "Printer", 0.0, 9, 0.0, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        st.names.insert(exe.into(), t(name));
+        for k in 0..times {
+            // The first one is the largest.
+            let part = if times == 1 {
+                1.0
+            } else if k == 0 {
+                0.5
+            } else {
+                0.5 / (times - 1) as f32
+            };
+            let needed = exe.contains("svchost") || exe.contains("dwm");
+            let pid = 1200 + (n * 716 + k * 84) as u32;
+            all.push(Proc { pid, parent: 0, born: 1, exe: exe.into(), cpu: cpu * part, memory: ((mb << 20) as f32 * part) as u64, io: io * part as f64, needed });
+        }
+    }
+    st.procs = group(all);
+    arrange(&mut st.procs, st.by.0, st.by.1, None, str::to_string);
+    st.hung = [1200 + 6 * 716].into();
+    st.counts = (214, 3120, 98_400);
+    st.up_for = 5 * 3600 + 42 * 60;
+    let wave = |from: f32, by: f32, k: f32| (0..60).map(|i| from + by * (i as f32 * k).sin()).collect();
+    (st.memory, st.disk, st.card) = (wave(0.82, 0.02, 0.15), wave(0.18, 0.15, 0.6), wave(0.34, 0.12, 0.22));
+    st.gpu = Some(0.37);
+    st.hardware = ("AMD Ryzen 7 5700X 8-Core Processor".into(), "NVIDIA GeForce RTX 4060".into());
+    let place = |machine, name: &str| Place::Note { machine, part: "Run", name: name.into() };
+    st.startup = Some(vec![
+        Entry { place: place(false, "a"), name: "Smooth RU".into(), exe: r"C:\Windows\System32\charmap.exe".into(), on: true },
+        Entry { place: place(false, "b"), name: t("Messages"), exe: r"C:\Windows\System32\mstsc.exe".into(), on: true },
+        Entry { place: place(true, "c"), name: t("Backup"), exe: r"C:\Windows\regedit.exe".into(), on: false },
+        Entry { place: Place::Package("MSEdge".into(), "x".into()), name: "Edge".into(), exe: "MSEdge".into(), on: false },
+        Entry { place: place(false, "d"), name: t("Remote Desktop"), exe: r"C:\Windows\System32\mstsc.exe".into(), on: false },
+    ]);
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.

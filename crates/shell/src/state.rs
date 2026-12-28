@@ -7,6 +7,7 @@ use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
+use smooth_core::procs::{By, Group};
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -44,6 +45,8 @@ pub enum What {
     Menu(Menu),
     Tip(String),
     Settings(Page),
+    /// Our Task Manager.
+    Tasks(Tasks),
     Welcome(u8),
 }
 
@@ -71,6 +74,19 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// A line of our Task Manager, by its file.
+    Program(String),
+}
+
+/// The pages of our Task Manager.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tasks {
+    Running,
+    Load,
+    Startup,
+}
+impl Tasks {
+    pub const ALL: [Tasks; 3] = [Tasks::Running, Tasks::Load, Tasks::Startup];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +132,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The search in our Task Manager.
+    Tasks,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -170,6 +188,13 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    TaskSort(By),
+    /// Show the processes of a program one by one, or no longer.
+    TaskOpen(String),
+    /// End these processes of a program: their numbers, and when they started.
+    TaskEnd(String, Vec<(u32, u64)>),
+    /// Whether something starts with Windows.
+    Startup(os::startup::Place, bool),
     Window(isize),
     ShowDesktop,
     CloseWindow(isize),
@@ -408,6 +433,27 @@ pub struct State {
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
+    // Our Task Manager, while it is open.
+    pub procs: Vec<Group>,
+    /// What the list is sorted by, and whether the other way round.
+    pub by: (By, bool),
+    /// The programs whose processes are shown one by one.
+    pub opened: HashSet<String>,
+    /// Processes with a window that does not answer.
+    pub hung: HashSet<u32>,
+    /// Processes, threads, handles.
+    pub counts: (u32, u32, u32),
+    /// Seconds since Windows started.
+    pub up_for: i64,
+    pub gpu: Option<f32>,
+    pub memory: VecDeque<f32>,
+    pub disk: VecDeque<f32>,
+    pub card: VecDeque<f32>,
+    /// The names of the processor and the graphics card.
+    pub hardware: (String, String),
+    /// What starts with Windows, once it is known.
+    pub startup: Option<Vec<os::startup::Entry>>,
+
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
@@ -497,6 +543,18 @@ impl State {
             cpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
+            procs: vec![],
+            by: (By::Memory, false),
+            opened: Default::default(),
+            hung: Default::default(),
+            counts: Default::default(),
+            up_for: 0,
+            gpu: None,
+            memory: Default::default(),
+            disk: Default::default(),
+            card: Default::default(),
+            hardware: Default::default(),
+            startup: None,
             notes: vec![],
             notes_denied: false,
             toast: None,

@@ -34,7 +34,15 @@ pub enum Msg {
     Notes(os::notify::Event),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
-    Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
+    Stats(os::stats::Stats, Measured),
+    /// The processor and the graphics card.
+    Hardware((String, String)),
+    /// What programs are called, by their files.
+    Names(Vec<(String, String)>),
+    /// What starts with Windows. `true`: only something in the list has changed.
+    Startup(Vec<os::startup::Entry>, bool),
+    /// A program that could not be ended.
+    Refused(String),
     Copied(Copied),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
@@ -203,6 +211,15 @@ pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
     pub top: Option<bool>,
+    /// Everything our Task Manager shows.
+    pub tasks: bool,
+}
+/// What was asked for besides the usual.
+#[derive(Default)]
+pub struct Measured {
+    pub top: Option<Vec<os::stats::Process>>,
+    pub look: Option<os::procs::Look>,
+    pub gpu: Option<f32>,
 }
 
 /// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
@@ -211,19 +228,30 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
     let link = link.clone();
     thread("stats", move || {
         let mut s = os::stats::Sampler::default();
+        let mut watch = os::procs::Watch::default();
+        let mut gpu: Option<os::procs::Gpu> = None;
         while let Ok(mut ask) = rx.recv() {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
             let now = s.sample(ask.disks, ask.disk_activity);
-            let list = match ask.top {
-                Some(m) => Some(s.top(6, m)),
-                None => {
-                    s.clear_top();
-                    None
-                }
-            };
-            link.send(Msg::Stats(now, list));
+            let look = (ask.tasks || ask.top.is_some()).then(|| watch.look());
+            let mut m = Measured::default();
+            if ask.tasks {
+                m.gpu = gpu.as_mut().and_then(|g| g.busy());
+            }
+            match (look, ask.top) {
+                (Some(l), Some(memory)) => m.top = Some(os::stats::Sampler::top(l, 6, memory)),
+                (Some(l), None) => m.look = Some(l),
+                _ => watch.forget(),
+            }
+            link.send(Msg::Stats(now, m));
+            // Half a second the first time, so only after the numbers that are there already.
+            if !ask.tasks {
+                gpu = None;
+            } else if gpu.is_none() {
+                gpu = os::procs::Gpu::new();
+            }
         }
     });
     tx
@@ -287,6 +315,42 @@ pub fn describe(link: &Link, exe: String) {
     thread("name", move || {
         let name = os::wins::describe(&exe);
         link.send(Msg::Name(exe, name));
+    });
+}
+pub fn describe_all(link: &Link, all: Vec<String>) {
+    let link = link.clone();
+    thread("names", move || {
+        let names = all.into_iter().map(|e| (os::wins::describe(&e), e)).map(|(n, e)| (e, n)).collect();
+        link.send(Msg::Names(names));
+    });
+}
+pub fn hardware(link: &Link) {
+    let link = link.clone();
+    thread("hardware", move || link.send(Msg::Hardware(os::procs::hardware())));
+}
+/// End what needs more rights than we have. Windows asks the user first.
+pub fn end_as_admin(link: &Link, name: String, all: Vec<(u32, u64)>) {
+    let link = link.clone();
+    thread("end", move || {
+        if !os::procs::end_as_admin(&all) {
+            link.send(Msg::Refused(name));
+        }
+    });
+}
+pub fn startup(link: &Link) {
+    let link = link.clone();
+    thread("startup", move || link.send(Msg::Startup(os::startup::list(), false)));
+}
+pub fn set_startup(link: &Link, place: os::startup::Place, on: bool) {
+    let link = link.clone();
+    thread("startup", move || {
+        let machine = matches!(place, os::startup::Place::Note { machine: true, .. });
+        if os::startup::set(&place, on) && machine {
+            // The tool that does it as an administrator takes a moment.
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        // What is there now, whatever came of it.
+        link.send(Msg::Startup(os::startup::list(), true));
     });
 }
 pub fn recent(link: &Link) {
