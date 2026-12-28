@@ -1,0 +1,15 @@
+[package]
+name = "smooth-pack"
+description = "Archives: what is in them, getting it out and putting something in"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+lzfse_rust.workspace = true
+rars.workspace = true
+sevenz-rust2.workspace = true
+windows.workspace = true
+zlib-rs.workspace = true
