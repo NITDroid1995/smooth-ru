@@ -1,6 +1,6 @@
 <h1 align="center">Smooth RU</h1>
 <p align="center">Оболочка для Windows 11: плавающая панель из стеклянных островков и одна капсула, которая превращается во всё, что вам нужно.</p>
-<p align="center"><a href="https://github.com/by-sonic/smooth-ru/releases">Релизы форка</a> · <a href="https://github.com/fursonek/smooth">Оригинал</a> · <a href="CHANGELOG.md">Что нового</a> · <a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/by-sonic/smooth-ru/releases/latest">Скачать</a> · <a href="https://github.com/fursonek/smooth">Оригинал</a> · <a href="CHANGELOG.md">Что нового</a> · <a href="README.en.md">English</a></p>
 
 > **Smooth RU — русский форк программы [Smooth](https://github.com/fursonek/smooth), а не она сама.** Оригинал написали [fursonek](https://github.com/fursonek) и участники проекта,
 > русский интерфейс в ней появился ещё в 0.6.0. Здесь на русский переведено остальное и поправлено поведение, список — [ниже](#чем-отличается-форк).
@@ -133,8 +133,7 @@ Smooth RU встаёт на место панели задач, меню «Пу�
 
 ## Как поставить
 
-Готовые сборки форка лежат в [его релизах](https://github.com/by-sonic/smooth-ru/releases). Если там пока пусто, соберите сами или возьмите
-[оригинальный `smooth.exe`](https://github.com/fursonek/smooth/releases/latest): русский интерфейс есть и в нём. Это один файл:
+Скачайте `smooth.exe` из [последнего релиза](https://github.com/by-sonic/smooth-ru/releases/latest). Его собирает GitHub из этого кода, рядом лежит контрольная сумма. Это один файл:
 
 ```
 smooth.exe --try        рядом с панелью задач Windows, клавиши не перехватываются
