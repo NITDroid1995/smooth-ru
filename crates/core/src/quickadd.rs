@@ -100,12 +100,14 @@ fn minutes(say: Say, m: &str) -> Option<i64> {
 /// A time that begins at this word: minutes after midnight, how many words it takes, and whether it could be a price.
 fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
     // The part of the day and how many words it takes: "pm", "de la tarde".
-    let half = |i: usize| {
+    let half = |say: Say, i: usize| {
         let pm = phrase(say, |w| &w.pm, low, i).map(|n| (true, n));
         pm.or_else(|| Some((false, phrase(say, |w| &w.am, low, i)?)))
     };
     let mut i = at;
-    let before = half(at);
+    // "с утра 2 батона" is about two loaves, "akşam 8" is a time.
+    let front: Vec<&'static Words> = say.iter().copied().filter(|w| !w.half_behind).collect();
+    let before = half(&front, at);
     i += before.map_or(0, |h| h.1);
     let mut t = Time::read(say, low.get(i)?)?;
     i += 1;
@@ -120,7 +122,7 @@ fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool)> {
             i += 1;
         }
     }
-    let after = half(i).filter(|_| before.is_none() && t.pm.is_none());
+    let after = half(say, i).filter(|_| before.is_none() && t.pm.is_none());
     i += after.map_or(0, |h| h.1);
     t.pm = t.pm.or(before.or(after).map(|h| h.0));
     t.dotted &= t.pm.is_none();
@@ -349,6 +351,13 @@ mod tests {
         assert_eq!(p("Обед в четверг 12:00"), Some(("Обед".into(), t.add(7), Some(720))));
         for (name, ahead) in [("понедельник", 4), ("вторник", 5), ("среду", 6), ("пятницу", 1), ("субботу", 2), ("воскресенье", 3)] {
             assert_eq!(p(&format!("Звонок в {name}")), Some(("Звонок".into(), t.add(ahead), None)));
+        }
+        assert_eq!(p("Ужин завтра в 7 вечера"), Some(("Ужин".into(), t.add(1), Some(1140))));
+        assert_eq!(p("Стоматолог завтра в 3 часа дня"), Some(("Стоматолог".into(), t.add(1), Some(900))));
+        assert_eq!(p("Самолёт в пятницу в 5 утра"), Some(("Самолёт".into(), t.add(1), Some(300))));
+        // The same words where no time is meant.
+        for s in ["Отпуск на 3 дня", "Отель 3 ночи", "Купить с утра 2 батона"] {
+            assert_eq!(p(s), Some((s.into(), t, None)));
         }
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);

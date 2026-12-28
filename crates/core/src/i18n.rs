@@ -75,6 +75,8 @@ pub struct Words {
     pub at: Phrases,
     pub am: Phrases,
     pub pm: Phrases,
+    /// Those two only stand behind a time: `7 вечера`, never `вечера 7`.
+    pub half_behind: bool,
     /// Between the hour and the minutes, or after the hour, such as `h` in `15h30`.
     pub clock: Phrases,
     /// Written together with a day or a time in front of them, such as the `に` of `明日に`.
@@ -99,6 +101,7 @@ impl Words {
             "at" => &mut self.at,
             "am" => &mut self.am,
             "pm" => &mut self.pm,
+            "half" => return self.half_behind = value == "behind",
             "clock" => &mut self.clock,
             "particles" => &mut self.particles,
             "spaces" => return self.no_spaces = value == "no",

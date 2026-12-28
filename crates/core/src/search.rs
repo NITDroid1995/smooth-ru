@@ -88,10 +88,14 @@ pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     if rest.is_empty() {
         return None;
     }
+    if ["wiki", "w", "вики"].contains(&key.to_lowercase().as_str()) {
+        // Every language of the program has a Wikipedia under its own code; both ways of writing Chinese share one.
+        let lang = crate::i18n::language_code().split('-').next().unwrap_or("en");
+        return Some(("Wikipedia", format!("https://{lang}.wikipedia.org/w/index.php?search={}", encode(rest))));
+    }
     let (name, base) = match key.to_lowercase().as_str() {
         "yt" => ("YouTube", "https://www.youtube.com/results?search_query="),
         "gh" => ("GitHub", "https://github.com/search?q="),
-        "wiki" | "w" => ("Wikipedia", "https://en.wikipedia.org/w/index.php?search="),
         "maps" => ("Google Maps", "https://www.google.com/maps/search/"),
         "so" => ("Stack Overflow", "https://stackoverflow.com/search?q="),
         "crates" => ("crates.io", "https://crates.io/search?q="),
@@ -116,7 +120,7 @@ pub fn as_url(q: &str) -> Option<String> {
     let host = q.split(['/', '?', '#']).next()?;
     let (host, port) = host.split_once(':').unwrap_or((host, "443"));
     let tld = host.rsplit('.').next()?.to_ascii_lowercase();
-    let known = ["com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs"];
+    let known = ["com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs", "ru", "su", "рф", "by", "kz"];
     (host.contains('.') && !host.starts_with('.') && !host.contains('@') && port.parse::<u16>().is_ok() && known.contains(&tld.as_str())).then(|| format!("https://{q}"))
 }
 
@@ -152,6 +156,9 @@ mod tests {
     fn urls_and_shortcuts() {
         assert_eq!(as_url("github.com/x").as_deref(), Some("https://github.com/x"));
         assert_eq!(as_url("notes.txt"), None);
+        assert_eq!(as_url("ya.ru/maps").as_deref(), Some("https://ya.ru/maps"));
+        assert_eq!(as_url("пример.рф").as_deref(), Some("https://пример.рф"));
+        assert!(shortcut("вики Смута").unwrap().1.ends_with(".wikipedia.org/w/index.php?search=%D0%A1%D0%BC%D1%83%D1%82%D0%B0"));
         assert_eq!(as_url("hello world.com"), None);
         for q in ["GITHUB.COM", "example.com:8443/x", "example.com?q=a.b", "example.com#top"] {
             assert_eq!(as_url(q), Some(format!("https://{q}")));

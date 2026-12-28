@@ -6,9 +6,9 @@ import re
 import sys
 import urllib.request
 
-REPO = "https://github.com/fursonek/smooth"
-PICTURE = "https://raw.githubusercontent.com/fursonek/smooth/main/docs/images/dark.jpg"
-SIGNS = {"New": "✨", "Better": "💫", "Fixed": "🔧"}
+REPO = "https://github.com/by-sonic/smooth-ru"
+PICTURE = "https://raw.githubusercontent.com/by-sonic/smooth-ru/main/docs/images/dark.jpg"
+SIGNS = {"Новое": "✨", "Лучше": "💫", "Исправлено": "🔧"}
 # More than this many points of one kind are a wall of text; the rest is behind a button.
 MOST = 8
 
@@ -40,8 +40,8 @@ def message(tag, notes):
     text = lambda t: {"type": 10, "content": t}
     line = {"type": 14, "divider": True, "spacing": 1}
     parts = [
-        {"type": 12, "items": [{"media": {"url": PICTURE}, "description": "The bar, the home panel, quick settings and Start"}]},
-        text(f"# 🎉 Smooth {version}\nAlready using it? The pill offers the new version by itself."),
+        {"type": 12, "items": [{"media": {"url": PICTURE}, "description": "Панель, главная панель, быстрые настройки и «Пуск»"}]},
+        text(f"# 🎉 Smooth RU {version}\nУже пользуетесь? Капсула сама предложит новую версию."),
     ]
     room = 3300
     for heading, points in sections(notes):
@@ -50,13 +50,13 @@ def message(tag, notes):
         if heading:
             body = f"### {SIGNS.get(heading, '•')} {heading}\n{body}"
         if len(points) > len(some):
-            body += f"\n-# and {len(points) - len(some)} more"
+            body += f"\n-# и ещё {len(points) - len(some)}"
         if len(body) > room:
             continue
         room -= len(body)
         parts += [line, text(body)]
     button = lambda sign, label, url: {"type": 2, "style": 5, "label": label, "url": url, "emoji": {"name": sign}}
-    parts.append({"type": 1, "components": [button("⬇️", "Download", page), button("📜", "Everything that is new", page)]})
+    parts.append({"type": 1, "components": [button("⬇️", "Скачать", page), button("📜", "Всё, что нового", page)]})
     return {
         "flags": 1 << 15,
         "allowed_mentions": {"parse": []},

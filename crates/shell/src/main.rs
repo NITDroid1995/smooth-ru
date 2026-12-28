@@ -2,6 +2,7 @@
 mod acts;
 mod app;
 mod clips;
+mod demo;
 mod drop;
 mod guard;
 mod icons;
@@ -35,6 +36,23 @@ const HELP: &str = "smooth [option]
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
   --version";
+const HELP_RU: &str = "smooth [параметр]
+  (без параметра)  запустить или открыть настройки уже запущенной копии
+  --try            запустить рядом с панелью задач Windows: ничего не скрывать, клавиши не перехватывать
+  --quit           завершить запущенную копию
+  --restore        вернуть панель задач Windows
+  --install        скопировать в ваши программы и создать ярлык
+  --uninstall      удалить эту копию
+  --version        показать версию";
+
+/// The few texts of the command line. They are not in `lang/`, where every language would need them.
+pub fn said(en: &'static str, ru: &'static str) -> &'static str {
+    if smooth_core::i18n::language_code() == "ru" {
+        ru
+    } else {
+        en
+    }
+}
 
 /// How long to wait for Explorer where there is nothing else to do.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -77,9 +95,9 @@ fn main() {
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
-        "--help" | "-h" | "/?" => println!("{HELP}"),
+        "--help" | "-h" | "/?" => println!("{}", said(HELP, HELP_RU)),
         other => {
-            eprintln!("unknown option: {other}\n{HELP}");
+            eprintln!("{}: {other}\n{}", said("unknown option", "неизвестный параметр"), said(HELP, HELP_RU));
             std::process::exit(2);
         }
     }
