@@ -234,6 +234,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
+        "menu-layouts" => What::Menu(Menu::Layouts),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),
@@ -689,6 +690,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         devices: vec![bt("Headphones", true, Some(80)), bt("Keyboard", false, None)],
     };
     st.wifi_ask = Some(t("Library"));
+    st.layouts = [(1, "РУ", "Русский"), (2, "EN", "English")].map(|(id, short, name)| os::layouts::Layout { id, short: short.into(), name: name.into() }).into();
+    st.layout = if smooth_core::i18n::language_code() == "ru" { 1 } else { 2 };
     st.battery = Some(os::power::Battery { percent: 78, charging: false, plugged: false, saver: false, minutes: Some(312) });
     st.screens = vec![os::power::Screen { monitor: 1, level: 0.7 }];
     st.mode = Some(os::power::Mode::Balanced);

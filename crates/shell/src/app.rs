@@ -45,6 +45,8 @@ pub enum Tick {
     Windows,
     /// Is anything covering a screen?
     Look,
+    /// What language is typed in now?
+    Layout,
     Cover,
     Tip,
     /// The pointer left a preview.
@@ -174,6 +176,8 @@ pub struct App {
     agents_at: Option<(u64, std::time::SystemTime)>,
     /// How often the processes were read since our Task Manager opened, up to two.
     looked: u8,
+    /// How often to look for another keyboard layout.
+    layout_looks: u8,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -309,6 +313,7 @@ impl App {
             used_up: HashMap::new(),
             agents_at: None,
             looked: 0,
+            layout_looks: 0,
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -728,6 +733,7 @@ impl App {
             }
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
+            Tick::Layout => self.read_layout(),
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
             Tick::Display => self.rebuild(),
@@ -797,6 +803,8 @@ impl App {
                 if what == 0x14 {
                     self.wallpaper();
                 }
+                // A language was added or taken away, maybe.
+                self.layout_may_change();
                 let look = util::system_look();
                 if look != self.st.look {
                     self.st.look = look;
@@ -859,6 +867,10 @@ impl App {
     fn shell(&mut self, code: u32, h: isize) {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         const FLASH: u32 = 0x8006;
+        const LANGUAGE: u32 = 8;
+        if code == LANGUAGE {
+            return self.layout_may_change();
+        }
         if code == FLASH && self.pass_to(h) {
             return;
         }
@@ -873,6 +885,8 @@ impl App {
         }
         if ACTIVATED.contains(&code) {
             self.activated();
+            // Every program has its own.
+            self.layout_may_change();
             for s in &self.screens {
                 // A tray app's own popup must be free to appear over Quick settings.
                 if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
@@ -881,6 +895,28 @@ impl App {
             }
         }
         self.after(Tick::Windows, 40);
+    }
+    /// Windows changes the language a moment after the keys, and later still for some programs.
+    pub fn layout_may_change(&mut self) {
+        self.layout_looks = 3;
+        self.later(Tick::Layout, 40);
+    }
+    fn read_layout(&mut self) {
+        use smooth_platform::layouts;
+        let st = &mut self.st;
+        let ids = layouts::ids();
+        if !ids.iter().eq(st.layouts.iter().map(|l| &l.id)) {
+            st.layouts = layouts::all();
+            self.dirty |= topic::LAYOUT;
+        }
+        if let Some(now) = layouts::current().filter(|n| *n != st.layout && ids.contains(n)) {
+            st.layout = now;
+            self.dirty |= topic::LAYOUT;
+        }
+        self.layout_looks = self.layout_looks.saturating_sub(1);
+        if self.layout_looks > 0 {
+            self.later(Tick::Layout, 180);
+        }
     }
     /// Something is about to be started: its window is to have the keyboard.
     pub fn expect(&mut self) {
@@ -2184,6 +2220,7 @@ impl App {
         self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
+        self.layout_may_change();
         let own = own.to_string();
         match news {
             Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),

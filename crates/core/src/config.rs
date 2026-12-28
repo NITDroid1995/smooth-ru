@@ -206,6 +206,8 @@ pub struct Bar {
     pub labels: bool,
     /// How many messages wait, on the icon of the app.
     pub badges: bool,
+    /// The language somebody types in, next to the clock.
+    pub layout: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -362,6 +364,7 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             badges: true,
+            layout: true,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],

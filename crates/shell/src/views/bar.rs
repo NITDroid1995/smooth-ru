@@ -1,4 +1,5 @@
 //! The bar: the islands and the pill at rest.
+use crate::said;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
@@ -289,6 +290,17 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
+            }
+            if let Some(l) = st.typing() {
+                chunk(f, said("Keyboard layout", "Раскладка клавиатуры"), l.name.clone(), Act::Layout(None), &mut |f| {
+                    // As wide as the widest of them: it changes in the middle of typing.
+                    let w = st.layouts.iter().map(|l| f.sh.measure(&l.short, 13.0, 600, None).0).fold(0.0, f32::max).ceil() + 1.0;
+                    f.add(w, |ui, r| ui.center(&l.short, r.inset(-4.0, 0.0), 13.0, 600, c.text));
+                });
+                if let Some(s) = f.ui.as_mut().and_then(|ui| ui.out.spots.last_mut()) {
+                    s.alt = Act::Open(What::Menu(Menu::Layouts));
+                    s.tip = Some(l.name.clone());
+                }
             }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {

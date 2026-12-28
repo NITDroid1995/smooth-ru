@@ -24,6 +24,8 @@ pub enum Key {
     Clips,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
     Sound,
+    /// Keys that may have changed the language somebody types in. Windows gets them all the same.
+    Language,
     /// Ctrl+Shift+Esc: our Task Manager.
     Tasks,
     /// Alt+Tab pressed; true goes backwards.
@@ -316,6 +318,36 @@ impl Machine {
     }
 }
 
+/// Notices keys that may change the language: Alt+Shift, Ctrl+Shift, Win+Space or Caps Lock, whatever is set in Windows.
+#[derive(Default)]
+struct Chord {
+    held: u8,
+    /// Two of them were down at once.
+    two: bool,
+}
+impl Chord {
+    fn step(&mut self, vk: u16, down: bool) -> bool {
+        let key = match VIRTUAL_KEY(vk) {
+            VK_CAPITAL => return !down,
+            VK_LSHIFT | VK_RSHIFT | VK_SHIFT => 1,
+            VK_LCONTROL | VK_RCONTROL | VK_CONTROL => 2,
+            VK_LMENU | VK_RMENU | VK_MENU => 4,
+            VK_LWIN | VK_RWIN => 8,
+            VK_SPACE => 16,
+            _ => return false,
+        };
+        if down {
+            self.held |= key;
+            self.two |= self.held != key;
+            return false;
+        }
+        self.held &= !key;
+        let two = self.two;
+        self.two &= self.held != 0;
+        two
+    }
+}
+
 /// The shortcuts of Windows that the shell can carry out by itself.
 fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
     if shift {
@@ -327,6 +359,7 @@ fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
 
 thread_local! {
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
+    static CHORD: RefCell<Chord> = RefCell::default();
 }
 
 const OURS: usize = 0x534d_4f4f;
@@ -383,6 +416,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         if let Some(p) = post.as_ref() {
                             p(Key::SwitchDone);
                         }
+                    }
+                    if let (true, Some(p)) = (CHORD.with_borrow_mut(|c| c.step(k.vkCode as u16, down)), post.as_ref()) {
+                        p(Key::Language);
                     }
                     let v = m.step(k.vkCode as u16, down, &on, k.time, injected);
                     if v.key == Some(Key::Native(VK_S.0, true)) {
@@ -749,6 +785,22 @@ mod tests {
         // Handing Win back to Windows leaves Ctrl+Esc alone.
         let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(CTRL, true), (ESC, true), (ESC, false), (CTRL, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn keys_that_change_the_language() {
+        let shift = VK_LSHIFT.0;
+        let told = |keys: &[(u16, bool)]| {
+            let mut c = Chord::default();
+            keys.iter().filter(|k| c.step(k.0, k.1)).count()
+        };
+        // Let go of in any order, and once more for whoever changes only at the end.
+        assert_eq!(told(&[(ALT, true), (shift, true), (shift, false), (ALT, false)]), 2);
+        assert_eq!(told(&[(shift, true), (ALT, true), (shift, false), (ALT, false)]), 2);
+        assert_eq!(told(&[(LWIN, true), (VK_SPACE.0, true), (VK_SPACE.0, false), (LWIN, false)]), 2);
+        assert_eq!(told(&[(VK_CAPITAL.0, true), (VK_CAPITAL.0, false)]), 1);
+        // Capital letters, spaces and Ctrl+C do not.
+        assert_eq!(told(&[(shift, true), (0x41, true), (0x41, false), (shift, false), (VK_SPACE.0, true), (VK_SPACE.0, false)]), 0);
+        assert_eq!(told(&[(VK_LCONTROL.0, true), (0x43, true), (0x43, false), (VK_LCONTROL.0, false)]), 0);
     }
     #[test]
     fn everything_off_changes_nothing() {

@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, procs, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, layouts, media, net, notify, power, procs, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -123,6 +123,12 @@ impl App {
                 if !wins::end_task(pid) {
                     self.say(tr("Windows did not allow it"), "");
                 }
+            }
+            Act::Layout(to) => {
+                if let Some(id) = to.or_else(|| layouts::next(&self.st.layouts, self.st.layout)) {
+                    layouts::choose(id);
+                }
+                self.layout_may_change();
             }
             Act::TaskSort(by) => {
                 let (now, turned) = self.st.by;

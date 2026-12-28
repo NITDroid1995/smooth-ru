@@ -129,6 +129,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::Layouts => {
+            let mut v: Vec<_> = st.layouts.iter().map(|l| i(if l.id == st.layout { g::CHECK } else { NONE }, &l.name, Act::Layout(Some(l.id)))).collect();
+            v.push(None);
+            v.push(i(g::SETTINGS, crate::said("Languages in Windows", "Языки в Windows"), Act::Url("ms-settings:regionlanguage".into())));
+            v
+        }
         Menu::Program(exe) => {
             let Some(p) = st.procs.iter().find(|p| p.exe == *exe) else { return vec![] };
             let mut v = vec![];

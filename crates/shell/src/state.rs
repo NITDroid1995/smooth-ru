@@ -76,6 +76,8 @@ pub enum Menu {
     Tray(Option<u32>, String),
     /// A line of our Task Manager, by its file.
     Program(String),
+    /// The keyboard layouts to choose from.
+    Layouts,
 }
 
 /// The pages of our Task Manager.
@@ -188,6 +190,8 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    /// Type in this language, or in the next one.
+    Layout(Option<isize>),
     TaskSort(By),
     /// Show the processes of a program one by one, or no longer.
     TaskOpen(String),
@@ -427,6 +431,9 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    /// The keyboard layouts there are, and the one of the program in front.
+    pub layouts: Vec<os::layouts::Layout>,
+    pub layout: isize,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -539,6 +546,8 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            layouts: vec![],
+            layout: 0,
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
@@ -595,6 +604,10 @@ impl State {
             autostart: false,
             sf: Sf::No,
         }
+    }
+    /// The layout to show. With only one there is nothing to tell.
+    pub fn typing(&self) -> Option<&os::layouts::Layout> {
+        self.layouts.iter().find(|l| l.id == self.layout).filter(|_| self.cfg.bar.layout && self.layouts.len() > 1)
     }
     pub fn today(&self) -> Date {
         Date::of(self.now)
