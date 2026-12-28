@@ -373,7 +373,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Tasks(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Tasks(_) | What::Archive | What::Pack | What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -648,6 +648,9 @@ impl App {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Tasks(Tasks::Running) => Some(Field::Tasks),
+            What::Archive if self.st.archive.as_ref().is_some_and(|a| a.ask.is_some()) => Some(Field::Secret),
+            What::Archive => Some(Field::Archive),
+            What::Pack => Some(Field::ArchiveName),
             _ => None,
         }
     }
@@ -685,7 +688,7 @@ impl App {
         let Some((left, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.x + s.rect.x, q))) else { return };
         let sh = self.gfx.shared.clone();
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
-        let shown = if f == Field::WifiPassword { "•".repeat(t.len()) } else { t.text.clone() };
+        let shown = if f.secret() { "•".repeat(t.len()) } else { t.text.clone() };
         t.place(sh.char_at(&shown, size, 400, x - left), select);
         self.dirty |= topic::EDIT;
     }
@@ -705,7 +708,7 @@ impl App {
             VK_C | VK_X | VK_INSERT if ctrl => {
                 let s = t.selected();
                 // A password is never copied out.
-                if !s.is_empty() && f != Field::WifiPassword {
+                if !s.is_empty() && !f.secret() {
                     clipboard::write(host, &clipboard::Clip::Text(s));
                     if k == VK_X {
                         t.insert("");
@@ -780,6 +783,7 @@ impl App {
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
+            Field::Archive => self.find_in_archive(),
             _ => {}
         }
     }
@@ -802,7 +806,7 @@ impl App {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Tasks) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Tasks | Field::Archive) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);

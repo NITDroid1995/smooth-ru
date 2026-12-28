@@ -206,6 +206,8 @@ pub struct Bar {
     pub labels: bool,
     /// How many messages wait, on the icon of the app.
     pub badges: bool,
+    /// Lines for archives in the menu of Explorer.
+    pub archives: bool,
     /// The language somebody types in, next to the clock.
     pub layout: bool,
     pub disk: DiskShows,
@@ -364,6 +366,7 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             badges: true,
+            archives: true,
             layout: true,
             disk: DiskShows::Free,
             pins: None,

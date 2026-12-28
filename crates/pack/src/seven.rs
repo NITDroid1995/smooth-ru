@@ -35,7 +35,7 @@ pub fn look(at: &Path, password: Option<&str>) -> Result<Contents> {
         r => r.map_err(|e| wrong(e, password.is_some()))?,
     };
     let entries = a.files.iter().enumerate().map(|(i, f)| Entry {
-        path: f.name.replace('\\', "/"),
+        path: crate::names::tidy(&f.name),
         size: f.size,
         time: f.has_last_modified_date.then(|| seconds(f.last_modified_date)).flatten(),
         folder: f.is_directory,
@@ -97,13 +97,17 @@ pub fn unpack(at: &Path, password: Option<&str>, entries: &[Entry], wanted: &[bo
                     }
                     _ => {
                         let mut odd = None;
-                        let r = to.file(&e.path, e.time, true, |b| data.read(b).map_err(|x| {
-                            odd = Some(());
-                            Wrong::Io(x)
-                        }));
+                        let r = to.file(&e.path, e.time, true, |b| {
+                            data.read(b).map_err(|x| {
+                                odd = Some(());
+                                Wrong::Io(x)
+                            })
+                        });
                         // With a wrong password there is only nonsense in it.
                         match r {
-                            Err(Wrong::Io(x)) if odd.is_some() && x.raw_os_error().is_none() => Err(if locked { Wrong::Password { given: password.is_some() } } else { Wrong::Damaged(e.path.clone()) }),
+                            Err(Wrong::Io(x)) if odd.is_some() && x.raw_os_error().is_none() => {
+                                Err(if locked { Wrong::Password { given: password.is_some() } } else { Wrong::Damaged(e.path.clone()) })
+                            }
                             r => r,
                         }
                     }

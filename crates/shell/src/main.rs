@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod acts;
 mod app;
+mod archives;
+mod associations;
 mod clips;
 mod demo;
 mod drop;
@@ -36,6 +38,9 @@ const HELP: &str = "smooth [option]
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
+  FILE          open an archive
+  --unpack FILE extract it where it is
+  --pack FILE   make an archive of it
   --version";
 const HELP_RU: &str = "smooth [параметр]
   (без параметра)  запустить или открыть настройки уже запущенной копии
@@ -44,6 +49,9 @@ const HELP_RU: &str = "smooth [параметр]
   --restore        вернуть панель задач Windows
   --install        скопировать в ваши программы и создать ярлык
   --uninstall      удалить эту копию
+  ФАЙЛ             открыть архив
+  --unpack ФАЙЛ    распаковать туда же, где он лежит
+  --pack ФАЙЛ      сжать его в архив
   --version        показать версию";
 
 /// The few texts of the command line and of what only this fork has. They are not in `lang/`, where every language would need them.
@@ -95,11 +103,31 @@ fn main() {
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
         "--claude-statusline" => install::claude_line(),
+        "--unpack" => hand(win::Verb::Unpack, &args[1..]),
+        "--pack" => hand(win::Verb::Pack, &args[1..]),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{}", said(HELP, HELP_RU)),
+        file if std::path::Path::new(file).is_file() => hand(win::Verb::Open, &args),
         other => {
             eprintln!("{}: {other}\n{}", said("unknown option", "неизвестный параметр"), said(HELP, HELP_RU));
             std::process::exit(2);
+        }
+    }
+}
+
+/// Give files to the copy that is running. If there is none, one is started first.
+fn hand(verb: win::Verb, paths: &[String]) {
+    let paths: Vec<String> = paths.iter().filter_map(|p| std::path::absolute(p).ok()).map(|p| p.to_string_lossy().into_owned()).collect();
+    if paths.is_empty() || win::hand(verb, &paths) {
+        return;
+    }
+    if std::env::current_exe().and_then(|e| std::process::Command::new(e).spawn()).is_err() {
+        return;
+    }
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(150));
+        if win::hand(verb, &paths) {
+            return;
         }
     }
 }

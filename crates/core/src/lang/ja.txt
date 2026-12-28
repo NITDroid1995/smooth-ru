@@ -24,6 +24,7 @@
 window|windows = {} 個のウィンドウ
 agent waits for you|agents wait for you = {} 件のエージェントが待っています
 agent at work|agents at work = {} 件のエージェントが作業中
+file|files = {} 個のファイル
 item|items = {} 件
 character|characters = {} 文字
 day|days = {} 日

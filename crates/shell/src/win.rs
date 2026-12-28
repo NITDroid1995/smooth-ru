@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
@@ -64,6 +65,8 @@ pub enum Ev {
     Ending,
     /// Another instance was started with this request.
     Call(Call),
+    /// Another instance was started with files.
+    Files(Verb, Vec<String>),
     /// Files or text dragged over a window; `None` when it leaves.
     Drag(isize, Option<(i32, i32)>),
     Drop(isize, Vec<String>, Option<String>),
@@ -75,6 +78,31 @@ pub enum Ev {
 pub enum Call {
     Show = 1,
     Quit = 2,
+}
+
+/// What is to be done with files another instance was started with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verb {
+    Open = 1,
+    Unpack = 2,
+    Pack = 3,
+}
+/// Marks what we send to ourselves.
+const HANDED: usize = 0x534d_4f00;
+/// All of it, or nothing if it is not ours.
+fn handed(c: &COPYDATASTRUCT) -> Option<Ev> {
+    let verb = match c.dwData.checked_sub(HANDED)? {
+        1 => Verb::Open,
+        2 => Verb::Unpack,
+        3 => Verb::Pack,
+        _ => return None,
+    };
+    if c.lpData.is_null() || c.cbData > 1 << 20 || c.cbData % 2 != 0 || !(c.lpData as usize).is_multiple_of(2) {
+        return None;
+    }
+    let w = unsafe { std::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2) };
+    let paths = w.split(|c| *c == 0).filter(|p| !p.is_empty()).map(String::from_utf16_lossy).collect();
+    Some(Ev::Files(verb, paths))
 }
 
 thread_local! {
@@ -268,6 +296,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 return LRESULT(1);
             }
             WM_ENDSESSION if w.0 != 0 => smooth_platform::taskbar::give_back(std::time::Duration::from_secs(2)),
+            WM_COPYDATA if l.0 != 0 => {
+                let Some(e) = handed(&*(l.0 as *const COPYDATASTRUCT)) else { return LRESULT(0) };
+                push(e);
+                return LRESULT(1);
+            }
             WM_GETOBJECT => {
                 if let Some(r) = crate::uia::answer(h, w, l) {
                     return r;
@@ -341,6 +374,7 @@ pub fn host() -> Result<isize> {
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         // Another instance may run without our rights, or with more.
         let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
         smooth_platform::clipboard::watch(id(h));
         Ok(id(h))
     }
@@ -524,9 +558,35 @@ pub fn call(c: Call) -> Option<u32> {
     }
 }
 
+/// Give files to the instance that is already running; `false` if there is none.
+pub fn hand(verb: Verb, paths: &[String]) -> bool {
+    let w: Vec<u16> = paths.iter().flat_map(|p| p.encode_utf16().chain([0])).collect();
+    let c = COPYDATASTRUCT { dwData: HANDED + verb as usize, cbData: w.len() as u32 * 2, lpData: w.as_ptr() as _ };
+    unsafe {
+        let Ok(h) = FindWindowW(HOST, &home()) else { return false };
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let mut r = 0;
+        SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&c as *const _ as isize), SMTO_ABORTIFHUNG, 3000, Some(&mut r));
+        r == 1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn files_from_another_instance() {
+        let w: Vec<u16> = "C:\\a.zip\0D:\\б в.7z\0".encode_utf16().collect();
+        let mut c = COPYDATASTRUCT { dwData: HANDED + 2, cbData: w.len() as u32 * 2, lpData: w.as_ptr() as _ };
+        assert!(matches!(handed(&c), Some(Ev::Files(Verb::Unpack, p)) if p == ["C:\\a.zip", "D:\\б в.7z"]));
+        // From somebody else, or half of something.
+        c.dwData = 7;
+        assert!(handed(&c).is_none());
+        c.dwData = HANDED + 9;
+        assert!(handed(&c).is_none());
+        (c.dwData, c.cbData) = (HANDED + 1, 5);
+        assert!(handed(&c).is_none());
+    }
     #[test]
     fn utf16_cursor_handles_cjk_and_surrogates() {
         assert_eq!(utf16_to_char_offset("hai'hao", 3), 3);

@@ -138,7 +138,7 @@ fn list(f: &File) -> Result<Vec<Item>> {
         let folder = text.ends_with(['/', '\\']);
         // Made on Unix, where a file can be a link.
         let link = made >> 8 == 3 && mode & 0o170000 == 0o120000;
-        let entry = Entry { path: text.replace('\\', "/").trim_end_matches('/').into(), size, time, folder, locked: flags & 1 != 0, link };
+        let entry = Entry { path: names::tidy(&text), size, time, folder, locked: flags & 1 != 0, link };
         out.push(Item { entry, method, crc: n32(h, 16) as u32, packed, at: at + e.moved });
         p += 46 + name + extra + note;
     }
@@ -279,7 +279,7 @@ fn to_dos(t: i64) -> (u16, u16) {
     if !known || !(1980..2108).contains(&l.wYear) {
         return (0x21, 0);
     }
-    ((l.wYear - 1980) << 9 | l.wMonth << 5 | l.wDay, l.wHour << 11 | l.wMinute << 5 | l.wSecond / 2)
+    ((l.wYear - 1980) << 9 | l.wMonth << 5 | l.wDay, l.wHour << 11 | l.wMinute << 5 | (l.wSecond / 2))
 }
 
 // Packing. Large files are cut into pieces, each of which knows the end of the one before, so nothing is lost by it.
@@ -290,8 +290,8 @@ const WINDOW: u64 = 32768;
 /// Packed already; doing it again only takes time.
 fn dense(name: &str) -> bool {
     const THOSE: [&str; 40] = [
-        "7z", "aac", "apk", "avi", "avif", "br", "bz2", "cab", "dmg", "docx", "epub", "flac", "gif", "gz", "heic", "jar", "jpeg", "jpg", "jxl", "m4a", "m4v", "mkv", "mov", "mp3", "mp4", "mpg", "msix", "odt", "ogg", "opus",
-        "png", "pptx", "rar", "webm", "webp", "wmv", "woff2", "xlsx", "zip", "zst",
+        "7z", "aac", "apk", "avi", "avif", "br", "bz2", "cab", "dmg", "docx", "epub", "flac", "gif", "gz", "heic", "jar", "jpeg", "jpg", "jxl", "m4a", "m4v", "mkv", "mov", "mp3", "mp4", "mpg",
+        "msix", "odt", "ogg", "opus", "png", "pptx", "rar", "webm", "webp", "wmv", "woff2", "xlsx", "zip", "zst",
     ];
     name.rsplit_once('.').is_some_and(|(_, e)| THOSE.contains(&e.to_lowercase().as_str()))
 }
@@ -331,7 +331,17 @@ pub fn pack(list: &[Source], to: &Path, effort: Effort, job: &Job) -> Result<()>
     std::thread::scope(|s| {
         for _ in 0..workers().min(parts.len()) {
             s.spawn(|| {
-                let mut d = Deflate::new(if effort == Effort::Fast { 1 } else if effort == Effort::Small { 9 } else { 6 }, false, 15);
+                let mut d = Deflate::new(
+                    if effort == Effort::Fast {
+                        1
+                    } else if effort == Effort::Small {
+                        9
+                    } else {
+                        6
+                    },
+                    false,
+                    15,
+                );
                 loop {
                     let mut g = state.lock().unwrap();
                     while !g.3 && g.1 < parts.len() && g.1 >= g.2 + ahead {

@@ -1,4 +1,5 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
+pub mod archive;
 pub mod bar;
 pub mod clips;
 pub mod home;
@@ -63,6 +64,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
         What::Tasks(_) => tr("Task Manager").into(),
+        What::Archive | What::Pack => crate::said("Archive", "Архив").into(),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
@@ -103,6 +105,7 @@ pub fn topics(w: &What) -> u32 {
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
         What::Tasks(_) => VIEW | EDIT | ICONS | STATS | APPS,
+        What::Archive | What::Pack => VIEW | EDIT | ICONS,
     }
 }
 
@@ -154,6 +157,11 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         What::Tasks(p) => ("tasks".into(), format!("{p:?}")),
+        What::Archive => {
+            let a = st.archive.as_ref();
+            let folder = a.and_then(|a| if let crate::archives::Stage::Open(s) = &a.stage { Some(s.folder.clone()) } else { None });
+            (format!("archive{}", a.is_some_and(|a| a.ask.is_some())), folder.unwrap_or_default())
+        }
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -177,6 +185,8 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Tasks(_) => (tasks::W.min(ctx.w - 24.0), tasks::H.min(ctx.h - 90.0)),
+        What::Archive => (archive::W.min(ctx.w - 24.0), archive::H.min(ctx.h - 90.0)),
+        What::Pack => archive::PACK,
         What::Welcome(_) => welcome::SIZE,
     }
 }
@@ -225,6 +235,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Tasks(p) => tasks::draw(ui, *p),
+        What::Archive => archive::draw(ui),
+        What::Pack => archive::pack(ui),
         What::Welcome(n) => welcome::draw(ui, *n),
     }
 }
@@ -238,6 +250,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Tasks(p) => tasks::body(ui, *p),
+        What::Archive => archive::body(ui),
         What::Update => update::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}

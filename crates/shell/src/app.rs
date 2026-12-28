@@ -47,6 +47,8 @@ pub enum Tick {
     Look,
     /// What language is typed in now?
     Layout,
+    /// How far is what is being packed?
+    Work,
     Cover,
     Tip,
     /// The pointer left a preview.
@@ -178,6 +180,8 @@ pub struct App {
     looked: u8,
     /// How often to look for another keyboard layout.
     layout_looks: u8,
+    /// When files for a new archive arrived last.
+    pub packing_since: Option<Instant>,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -314,6 +318,7 @@ impl App {
             agents_at: None,
             looked: 0,
             layout_looks: 0,
+            packing_since: None,
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -734,6 +739,12 @@ impl App {
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
             Tick::Layout => self.read_layout(),
+            Tick::Work => {
+                if !self.st.works.is_empty() {
+                    self.dirty |= topic::PILL;
+                    self.after(Tick::Work, 150);
+                }
+            }
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
             Tick::Display => self.rebuild(),
@@ -781,7 +792,7 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Tasks(_) | What::Welcome(_))) {
+                    if matches!(self.panel(), Some(What::Settings(_) | What::Tasks(_) | What::Archive | What::Pack | What::Welcome(_))) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
@@ -857,6 +868,7 @@ impl App {
             }
             Ev::Call(Call::Quit) => self.quit(),
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
+            Ev::Files(verb, paths) => self.handed(verb, paths),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
@@ -1127,6 +1139,8 @@ impl App {
                 self.dirty |= topic::STATS;
             }
             Msg::Startup(v, same) => self.startup(v, same),
+            Msg::Archive(d) => self.archive_done(d),
+            Msg::TakeOut(at, wanted, password, to) => self.unpack(at, wanted, password, to),
             Msg::Refused(name) => self.say(tr("Windows did not allow it"), &name),
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
@@ -1629,7 +1643,7 @@ impl App {
         }
         self.covered = covered;
         // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_) | What::Tasks(_)) && wins::fullscreen(front) == Some(p.monitor)) {
+        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_) | What::Tasks(_) | What::Archive | What::Pack) && wins::fullscreen(front) == Some(p.monitor)) {
             self.close(false);
         }
         self.aside();
@@ -1945,6 +1959,11 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.forget_password();
+        self.forget_secret();
+        if let Some(at) = self.st.archive.as_ref().filter(|a| !self.st.works.iter().any(|_| a.ask.is_none())).map(|a| a.at.clone()) {
+            self.drop_archive(&at);
+        }
+        self.st.making = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }
@@ -2213,7 +2232,7 @@ impl App {
         let own = Version::own();
         let news = self.memory.begin(own);
         if self.memory != was {
-            crate::install::refresh();
+            crate::install::refresh(self.st.cfg.bar.archives);
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
@@ -2221,6 +2240,7 @@ impl App {
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
         self.layout_may_change();
+        crate::archives::tidy_up();
         let own = own.to_string();
         match news {
             Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),

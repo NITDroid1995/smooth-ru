@@ -2,6 +2,9 @@
 //!
 //! ZIP (`zip`) and 7z (`seven`) are done here, on all cores. Disk images of a Mac (`image`) are too, because nobody else on Windows
 //! opens them. For the rest there is the library Windows itself uses for them (`library`): RAR, CAB, ISO, TAR in all its wrappings.
+mod apfs;
+mod hfs;
+mod image;
 mod library;
 pub mod names;
 mod out;
@@ -14,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 
-pub use out::free;
 use out::Out;
+pub use out::{free, unused};
 
 /// One file or folder in an archive.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -37,6 +40,8 @@ pub enum Kind {
     Zip,
     Seven,
     Rar,
+    /// A disk of a Mac.
+    Image,
     /// By its name in the library of Windows.
     Other(&'static str),
 }
@@ -50,7 +55,9 @@ pub struct Contents {
 #[derive(Debug)]
 pub enum Wrong {
     /// It needs a password, or another one than was given.
-    Password { given: bool },
+    Password {
+        given: bool,
+    },
     /// Not an archive, or none that is known here.
     Unknown,
     /// Locked in a way nothing here can open.
@@ -151,6 +158,7 @@ enum Reader {
     Zip,
     Seven,
     Rar,
+    Image,
     Library,
 }
 fn reader(at: &Path) -> Result<Reader> {
@@ -171,6 +179,10 @@ fn reader(at: &Path) -> Result<Reader> {
     if b.starts_with(b"MZ") && rar::is_one(at) {
         return Ok(Reader::Rar);
     }
+    // A disc for both kinds of computers is better read as one for ours.
+    if !at.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso")) && image::is_one(at) {
+        return Ok(Reader::Image);
+    }
     Ok(Reader::Library)
 }
 
@@ -180,6 +192,7 @@ pub fn look(at: &Path, password: Option<&str>) -> Result<Contents> {
         Reader::Zip => zip::look(at).or_else(|e| if matches!(e, Wrong::Io(_)) { Err(e) } else { library::look(at, password) }),
         Reader::Seven => seven::look(at, password),
         Reader::Rar => rar::look(at, password),
+        Reader::Image => image::look(at),
         Reader::Library => library::look(at, password),
     }
 }
@@ -206,6 +219,7 @@ pub fn unpack(at: &Path, password: Option<&str>, wanted: Wanted, to: &Path, job:
         Kind::Zip => zip::unpack(at, password, &all, &out, job)?,
         Kind::Seven => seven::unpack(at, password, &c.entries, &all, &out, job)?,
         Kind::Rar => rar::unpack(at, password, &c.entries, &all, &out, job)?,
+        Kind::Image => image::unpack(at, &all, &out, job)?,
         Kind::Other(_) => library::unpack(at, password, &c.entries.iter().zip(all).collect::<Vec<_>>(), &out, job)?,
     }
     job.go()?;

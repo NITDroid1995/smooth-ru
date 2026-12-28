@@ -254,11 +254,13 @@ pub fn look(at: &Path, password: Option<&str>) -> Result<Contents> {
     if entries.is_empty() && unsafe { (o.l.read_has_encrypted_entries)(o.a) } > 0 {
         return Err(Wrong::Locked);
     }
+    if entries.is_empty() {
+        return Err(Wrong::Unknown);
+    }
     let how = Names::of(&names);
     for (e, n) in entries.iter_mut().zip(&names) {
-        let path = how.read(n).replace('\\', "/");
-        let path = path.trim_end_matches('/');
-        let path = path.strip_prefix("./").unwrap_or(path);
+        let path = names::tidy(&how.read(n));
+        let path = path.strip_prefix("./").unwrap_or(&path);
         // The folder everything is in keeps an empty name.
         e.path = if path == "." { String::new() } else { path.into() };
     }

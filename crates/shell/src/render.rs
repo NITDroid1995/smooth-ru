@@ -165,6 +165,60 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Windows(id.into())
         }
         "carried" => What::Carried(61),
+        "archive" | "archive-folder" | "archive-password" | "archive-find" => {
+            use crate::archives::{Archive, Shelf, Stage};
+            let e = |path: &str, kb: u64| smooth_pack::Entry {
+                path: t(path).trim_end_matches('/').into(),
+                size: kb << 10,
+                time: Some(1_790_000_000 - (kb % 977) as i64 * 86_400),
+                folder: path.ends_with('/'),
+                ..Default::default()
+            };
+            let entries = vec![
+                e("Pictures/lighthouse.jpg", 4310),
+                e("Pictures/harbour.jpg", 3870),
+                e("Pictures/old/pier.png", 980),
+                e("Documents/packing list.docx", 48),
+                e("Documents/tides.xlsx", 122),
+                e("Music/northern lights.mp3", 8900),
+                e("Setup.exe", 24_600),
+                e("readme.txt", 3),
+                e("notes.pdf", 612),
+                e("film.mp4", 412_000),
+            ];
+            let mut s = Shelf::new(smooth_pack::Contents { kind: smooth_pack::Kind::Rar, entries });
+            match name {
+                "archive-folder" => s.folder = t("Pictures/").trim_end_matches('/').into(),
+                "archive-find" => {
+                    st.drafts.insert(Field::Archive, TextBox::new("li"));
+                    st.field = Some(Field::Archive);
+                }
+                _ => {}
+            }
+            s.show(&st.draft(Field::Archive).to_string());
+            let mut a = Archive::new(std::path::PathBuf::from(format!(r"C:\Users\Ada\Downloads\{}.rar", t("Holiday"))));
+            a.stage = Stage::Open(s);
+            a.ask = (name == "archive-password").then_some(true);
+            st.archive = Some(a);
+            What::Archive
+        }
+        "pack" => {
+            st.making = Some(crate::archives::Making {
+                what: vec![r"C:\Users\Ada\Pictures".into(), r"C:\Users\Ada\a.txt".into(), r"C:\b".into()],
+                format: smooth_pack::Format::Zip,
+                effort: smooth_pack::Effort::Usual,
+            });
+            st.drafts.insert(Field::ArchiveName, TextBox::new(&t("Holiday")));
+            What::Pack
+        }
+        "pill-work" => {
+            let job = smooth_pack::Job::default();
+            job.total.store(100, std::sync::atomic::Ordering::Relaxed);
+            job.done.store(43, std::sync::atomic::Ordering::Relaxed);
+            st.works = vec![crate::archives::Work { id: 1, name: format!("{}.rar", t("Holiday")), packs: false, job }];
+            (st.track, st.code, st.agents) = (None, None, None);
+            What::Island(Island::Pill)
+        }
         "tasks" | "tasks-open" | "tasks-search" | "tasks-load" | "tasks-startup" => {
             running(st);
             match name {

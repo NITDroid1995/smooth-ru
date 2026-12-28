@@ -1,4 +1,5 @@
 //! Everything the interface can show, and everything it can ask for.
+pub use crate::win::Verb;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
@@ -47,6 +48,10 @@ pub enum What {
     Settings(Page),
     /// Our Task Manager.
     Tasks(Tasks),
+    /// An archive somebody looks into.
+    Archive,
+    /// A new one is about to be made.
+    Pack,
     Welcome(u8),
 }
 
@@ -136,6 +141,16 @@ pub enum Field {
     Clips,
     /// The search in our Task Manager.
     Tasks,
+    /// The search in an archive, the name of a new one, and the password of either.
+    Archive,
+    ArchiveName,
+    Secret,
+}
+impl Field {
+    /// Shown as dots, never copied and never said.
+    pub fn secret(self) -> bool {
+        matches!(self, Field::WifiPassword | Field::Secret)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -190,6 +205,22 @@ pub enum Act {
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    /// Go to a folder in the archive that is open.
+    ArchiveFolder(String),
+    /// Open one of its files without getting out the rest.
+    Peek(usize),
+    /// Get something out of it, or everything. `true`: ask where to.
+    TakeOut(Option<String>, bool),
+    OpenArchive(String),
+    /// Where it lies.
+    Unpack(String),
+    /// Make one of these files.
+    Compress(Vec<String>),
+    PackAs(smooth_pack::Format, smooth_pack::Effort),
+    Pack,
+    StopWork(u64),
+    /// Lines for archives in the menu of Explorer.
+    ArchiveMenu(bool),
     /// Type in this language, or in the next one.
     Layout(Option<isize>),
     TaskSort(By),
@@ -330,6 +361,8 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    /// A file or folder to show.
+    Place(String),
 }
 
 /// What is known about new versions.
@@ -387,6 +420,8 @@ pub enum Pill {
     Toast,
     Shot,
     Code,
+    /// Something is being packed or unpacked.
+    Work,
     Timer,
     Media,
     /// When it starts, and its title.
@@ -439,6 +474,11 @@ pub struct State {
     pub cpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
+
+    /// The archive that is open, the one about to be made, and what is being worked on.
+    pub archive: Option<crate::archives::Archive>,
+    pub making: Option<crate::archives::Making>,
+    pub works: Vec<crate::archives::Work>,
 
     // Our Task Manager, while it is open.
     pub procs: Vec<Group>,
@@ -552,6 +592,9 @@ impl State {
             cpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
+            archive: None,
+            making: None,
+            works: vec![],
             procs: vec![],
             by: (By::Memory, false),
             opened: Default::default(),
@@ -697,6 +740,8 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if !self.works.is_empty() {
+            Pill::Work
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {

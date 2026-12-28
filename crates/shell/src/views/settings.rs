@@ -339,6 +339,19 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
+            l.section(said("Archives", "Архивы"));
+            l.button(
+                said("Open archives with Smooth", "Открывать архивы в Smooth RU"),
+                said("ZIP, 7z, RAR, DMG and others. Windows wants you to choose it yourself", "ZIP, 7z, RAR, DMG и другие. Windows разрешает выбрать это только вам"),
+                said("Choose", "Выбрать"),
+                Act::Url(crate::associations::settings()),
+            );
+            l.switch(
+                said("Lines in the menu of Explorer", "Пункты в меню Проводника"),
+                said("Extract here and Compress. In Windows 11 under Show more options", "«Распаковать сюда» и «Сжать». В Windows 11 они в «Показать дополнительные параметры»"),
+                cfg.bar.archives,
+                Act::ArchiveMenu(!cfg.bar.archives),
+            );
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
         }

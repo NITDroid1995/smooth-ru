@@ -22,6 +22,7 @@
 window|windows = okno|okna|oken
 agent waits for you|agents wait for you = agent na tebe čeká|agenti na tebe čekají|agentů na tebe čeká
 agent at work|agents at work = agent pracuje|agenti pracují|agentů pracuje
+file|files = soubor|soubory|souborů
 item|items = položka|položky|položek
 character|characters = znak|znaky|znaků
 day|days = den|dny|dní

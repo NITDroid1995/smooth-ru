@@ -120,6 +120,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::Place(p) => Act::Reveal(p.clone()),
                     },
                 )
             }
@@ -128,6 +129,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
+            Pill::Work => (st.works.first().map(|w| format!("{} {}, {}", w.said(), w.name, percent(w.job.part())))?, Act::Toggle(What::Home)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
@@ -634,6 +636,28 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(14.0);
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
             f.gap(16.0);
+        }
+        Pill::Work => {
+            let Some(w) = st.works.first() else { return };
+            let part = w.job.part();
+            f.gap(10.0);
+            f.add(28.0, |ui, r| {
+                ui.p.ring(r.cx(), r.cy(), 12.0, 3.0, part, c.accent, c.track);
+                ui.p.icon(if w.packs { g::STASH } else { g::DOWNLOAD }, r, 11.0, c.dim);
+            });
+            f.gap(10.0);
+            let wide = f.sh.measure(&w.name, 13.0, 600, None).0.ceil() + 2.0;
+            let more = st.works.len() - 1;
+            let sub = format!("{} {}{}", w.said(), percent(part), if more > 0 { format!(" · +{more}") } else { String::new() });
+            f.add(wide.clamp(130.0, 220.0), |ui, r| {
+                ui.text(&w.name, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(&sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+            });
+            f.gap(8.0);
+            f.add(30.0, |ui, r| {
+                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, said("Stop", "Остановить"), Act::StopWork(w.id));
+            });
+            f.gap(8.0);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };

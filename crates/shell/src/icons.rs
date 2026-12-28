@@ -12,6 +12,9 @@ pub const FACE: &str = "face:";
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
+/// What files of a kind look like that are not on this computer: `kind:.txt`, and `kind:` for a folder.
+pub const KIND: &str = "kind:";
+
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     if let Some(p) = key.strip_prefix("preview:") {
@@ -25,6 +28,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     }
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();
+    }
+    if let Some(end) = key.strip_prefix(KIND) {
+        return apps::kind_icon(end);
     }
     if key.starts_with("tray:") || key.is_empty() {
         return None;

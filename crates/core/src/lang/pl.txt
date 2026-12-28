@@ -21,6 +21,7 @@
 window|windows = okno|okna|okien
 agent waits for you|agents wait for you = agent czeka na Ciebie|agenci czekają na Ciebie|agentów czeka na Ciebie
 agent at work|agents at work = agent pracuje|agenci pracują|agentów pracuje
+file|files = plik|pliki|plików
 item|items = rzecz|rzeczy|rzeczy
 character|characters = znak|znaki|znaków
 day|days = dzień|dni|dni

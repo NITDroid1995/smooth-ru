@@ -69,6 +69,8 @@ fn stop(file: &Path) -> Done {
 
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
 pub fn install() -> Done {
+    // Whoever has turned the lines for archives off does not want them back.
+    let archives = smooth_core::config::Config::load(&crate::app::file("config.toml")).bar.archives;
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let (from, to) = (exe(), home().join("smooth.exe"));
@@ -101,6 +103,8 @@ pub fn install() -> Done {
     for (k, v) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] {
         util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
     }
+    crate::associations::offer(&path);
+    crate::associations::menu(&path, archives);
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
@@ -112,7 +116,7 @@ pub fn install() -> Done {
 }
 
 /// After an update: *Installed apps* in Windows should show the version that is there now.
-pub fn refresh() {
+pub fn refresh(archives: bool) {
     let to = home().join("smooth.exe");
     if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
@@ -120,6 +124,16 @@ pub fn refresh() {
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "EstimatedSize", size);
+    let path = to.to_string_lossy();
+    crate::associations::offer(&path);
+    crate::associations::menu(&path, archives);
+}
+/// The lines for archives in the menu of Explorer lead to the installed copy, so without one there are none.
+pub fn archive_menu(on: bool) {
+    let to = home().join("smooth.exe");
+    if to.exists() || !on {
+        crate::associations::menu(&to.to_string_lossy(), on);
+    }
 }
 
 /// Undo all of it. Settings and lists are deleted only when the user says so.
@@ -141,6 +155,7 @@ pub fn uninstall() -> Done {
         }
     }
     set_autostart(false)?;
+    crate::associations::forget();
     let _ = std::fs::remove_file(shortcut());
     crate::update::clean_beside(&to);
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);

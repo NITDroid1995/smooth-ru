@@ -124,6 +124,27 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::ArchiveFolder(to) => self.archive_folder(to),
+            Act::Peek(i) => self.peek(i),
+            Act::TakeOut(row, ask) => self.extract(row, ask),
+            Act::OpenArchive(p) => self.open_archive(p.into()),
+            Act::Unpack(p) => self.handed(Verb::Unpack, vec![p]),
+            Act::Compress(v) => {
+                self.packing_since = None;
+                self.handed(Verb::Pack, v)
+            }
+            Act::PackAs(format, effort) => {
+                if let Some(m) = &mut self.st.making {
+                    (m.format, m.effort) = (format, effort);
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::Pack => self.pack(),
+            Act::StopWork(id) => self.stop_work(id),
+            Act::ArchiveMenu(on) => {
+                crate::install::archive_menu(on);
+                self.set(|c| c.bar.archives = on);
+            }
             Act::Layout(to) => {
                 if let Some(id) = to.or_else(|| layouts::next(&self.st.layouts, self.st.layout)) {
                     layouts::choose(id);
@@ -625,7 +646,9 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
-            Field::Search | Field::Filter | Field::Clips | Field::Tasks => {}
+            Field::Search | Field::Filter | Field::Clips | Field::Tasks | Field::Archive => {}
+            Field::Secret if self.panel() == Some(&What::Archive) => self.unlock(),
+            Field::Secret | Field::ArchiveName => self.pack(),
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.

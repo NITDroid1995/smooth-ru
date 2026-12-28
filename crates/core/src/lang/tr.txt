@@ -24,6 +24,7 @@
 window|windows = pencere
 agent waits for you|agents wait for you = ajan seni bekliyor
 agent at work|agents at work = ajan çalışıyor
+file|files = dosya
 item|items = öğe
 character|characters = karakter
 day|days = gün

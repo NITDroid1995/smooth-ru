@@ -47,7 +47,7 @@ fn page(all: &[Archive]) -> u32 {
 }
 fn called(name: &[u8], unicode: bool, page: u32) -> String {
     let s = if unicode { String::from_utf8_lossy(name).into_owned() } else { names::read(name, page) };
-    s.replace('\\', "/").trim_end_matches('/').into()
+    names::tidy(&s)
 }
 
 pub fn look(at: &Path, password: Option<&str>) -> Result<Contents> {

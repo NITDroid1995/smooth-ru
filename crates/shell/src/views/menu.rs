@@ -167,6 +167,13 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                         v.push(i(g::WINDOW, tr("Open"), Act::Url(f.clone())));
                         v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())));
                     }
+                    if let [one] = &f[..] {
+                        if crate::archives::is_archive(one) {
+                            v.push(i(g::STASH, crate::said("Look into the archive", "Посмотреть архив"), Act::OpenArchive(one.clone())));
+                            v.push(i(g::DOWNLOAD, crate::said("Extract", "Распаковать"), Act::Unpack(one.clone())));
+                        }
+                    }
+                    v.push(i(g::STASH, crate::said("Compress…", "Сжать…"), Act::Compress(f.clone())));
                 }
                 StashKind::Text(_) if x.link().is_some() => v.extend(x.link().map(|l| i(g::GLOBE, tr("Open link"), Act::Url(l.into())))),
                 StashKind::Image(p) => {

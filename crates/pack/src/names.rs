@@ -1,6 +1,23 @@
 //! Names of files that come from somebody else: they can be in any alphabet, and mean harm.
 use std::path::Path;
-use windows::Win32::Globalization::{GetOEMCP, MultiByteToWideChar, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
+use windows::Win32::Globalization::{GetOEMCP, MultiByteToWideChar, NormalizationC, NormalizeString, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
+
+/// `/` between the folders and none at the end, and every letter in one piece: a Mac writes `й` as `и` and a sign above it.
+pub fn tidy(path: &str) -> String {
+    let s = path.replace('\\', "/");
+    let s = s.trim_end_matches('/');
+    if s.is_ascii() {
+        return s.into();
+    }
+    let w: Vec<u16> = s.encode_utf16().collect();
+    let mut b = vec![0u16; w.len() * 2 + 16];
+    let n = unsafe { NormalizeString(NormalizationC, &w, Some(&mut b)) };
+    if n > 0 {
+        String::from_utf16_lossy(&b[..n as usize])
+    } else {
+        s.into()
+    }
+}
 
 /// Folders and name of an entry as they may be on this computer, below the folder everything goes to. `None` for one that has no name left.
 pub fn safe(path: &str) -> Option<Vec<String>> {
@@ -114,7 +131,8 @@ pub fn page<'a>(all: impl Iterator<Item = &'a [u8]>) -> u32 {
     let (mut best, mut most) = (own, sense(&decode(&b, own)));
     for p in [866, 1251, 850, 1252] {
         let n = sense(&decode(&b, p));
-        if n > most {
+        // One letter more or less says nothing.
+        if n > most + 2 {
             (best, most) = (p, n);
         }
     }
@@ -154,6 +172,11 @@ mod tests {
         }
     }
     #[test]
+    fn letters_in_one_piece() {
+        assert_eq!(tidy("и\u{306}е\u{308}ж/a\\b/"), "йёж/a/b");
+        assert_eq!(tidy("plain/"), "plain");
+    }
+    #[test]
     fn names_windows_would_change() {
         for (p, is) in [
             ("con", "_con"),
@@ -174,7 +197,8 @@ mod tests {
     }
     #[test]
     fn what_the_folder_is_called() {
-        for (p, is) in [("a.zip", "a"), ("Отчёт 2.7.zip", "Отчёт 2.7"), ("src.tar.gz", "src"), ("Film.PART1.rar", "Film"), ("x.partial.rar", "x.partial"), ("noending", "noending_"), (".zip", ".zip_")] {
+        for (p, is) in [("a.zip", "a"), ("Отчёт 2.7.zip", "Отчёт 2.7"), ("src.tar.gz", "src"), ("Film.PART1.rar", "Film"), ("x.partial.rar", "x.partial"), ("noending", "noending_"), (".zip", ".zip_")]
+        {
             assert_eq!(stem(Path::new(p)), is, "{p}");
         }
     }

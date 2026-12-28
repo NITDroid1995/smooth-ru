@@ -23,6 +23,7 @@
 window|windows = 창 {}개
 agent waits for you|agents wait for you = 에이전트 {}개가 기다리는 중
 agent at work|agents at work = 에이전트 {}개 작업 중
+file|files = 파일 {}개
 item|items = 항목 {}개
 character|characters = {}자
 day|days = {}일

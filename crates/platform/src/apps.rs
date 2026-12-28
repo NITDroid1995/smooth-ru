@@ -246,6 +246,21 @@ pub fn icon(id: &str, px: i32) -> Option<Pixels> {
         p.map(image::trim)
     }
 }
+/// What files with an ending look like, or folders without one, whether there are any or not.
+pub fn kind_icon(end: &str) -> Option<Pixels> {
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
+    unsafe {
+        let mut i = SHFILEINFOW::default();
+        let (name, kind) = if end.is_empty() { ("folder".to_string(), FILE_ATTRIBUTE_DIRECTORY) } else { (format!("a{end}"), FILE_ATTRIBUTE_NORMAL) };
+        SHGetFileInfoW(&HSTRING::from(name), kind, Some(&mut i), size_of::<SHFILEINFOW>() as u32, SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES);
+        if i.hIcon.is_invalid() {
+            return None;
+        }
+        let p = image::from_hicon(i.hIcon);
+        let _ = DestroyIcon(i.hIcon);
+        p.map(image::trim)
+    }
+}
 /// Is there an icon in this program? Some only give one to their windows.
 pub fn has_icon(exe: &str) -> bool {
     unsafe { ExtractIconExW(&HSTRING::from(exe), -1, None, None, 0) > 0 }

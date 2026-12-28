@@ -41,6 +41,10 @@ pub enum Msg {
     Names(Vec<(String, String)>),
     /// What starts with Windows. `true`: only something in the list has changed.
     Startup(Vec<os::startup::Entry>, bool),
+    /// Something about an archive is finished.
+    Archive(crate::archives::Done),
+    /// The folder was chosen: out of which archive, what, its password and where to.
+    TakeOut(PathBuf, Option<Vec<usize>>, Option<String>, PathBuf),
     /// A program that could not be ended.
     Refused(String),
     Copied(Copied),
