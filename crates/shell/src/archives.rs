@@ -344,6 +344,11 @@ impl App {
         self.st.making = Some(m);
         self.packing_since = Some(std::time::Instant::now());
         self.open(What::Pack, None, None);
+        // Whoever types right away wants another name than ours.
+        self.set_field(Some(Field::ArchiveName));
+        if let Some(t) = self.st.drafts.get_mut(&Field::ArchiveName) {
+            t.select_all();
+        }
         self.dirty |= topic::VIEW;
     }
     pub fn pack(&mut self) {
