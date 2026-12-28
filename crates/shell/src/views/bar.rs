@@ -474,7 +474,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
-            let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
+            let n = st.waiting(t);
+            let mut open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
+            if n > 0 {
+                open += &format!(", {}: {n}", crate::said("unread", "непрочитано"));
+            }
             let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
@@ -486,7 +490,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };
-            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
+            let place = rect(icon.x - ROOM, icon.y - ROOM, icon.w + 2.0 * ROOM, icon.h + ROOM);
+            ui.out.sprites.push(Sprite { key: t.id.clone(), r: place, draw: Drawn::Badged(Box::new(draw), n), magnify: true });
             if !t.windows.is_empty() {
                 let w = if on {
                     16.0

@@ -235,6 +235,10 @@ fn rows(l: &mut List, p: Page) {
                 said("Inter here, pointers in all of Windows", "Inter здесь, курсоры во всей Windows")
             };
             l.switch(said("Mac style", "Стиль Mac"), what, cfg.look.mac, Act::Mac(!cfg.look.mac));
+            if cfg.look.mac {
+                let what = said("Titles of windows, menus, names on the desktop", "Заголовки окон, меню, подписи на рабочем столе");
+                l.switch(said("The typeface for Windows too", "Шрифт и для Windows"), what, cfg.look.mac_windows, Act::MacWindows(!cfg.look.mac_windows));
+            }
             if cfg.look.mac && cfg.look.font.is_empty() {
                 let title = said("The typeface of Apple", "Шрифт Apple");
                 match st.sf {
@@ -300,6 +304,7 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
+            l.toggle(said("Unread messages on icons", "Непрочитанные на значках"), said("A red number, as on a Mac", "Красный кружок с числом, как на Mac"), cfg.bar.badges, |c| c.bar.badges ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();

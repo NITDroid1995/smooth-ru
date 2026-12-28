@@ -139,6 +139,8 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
+    /// A picture with room around it for a number, see `ROOM`. Always with the room, or it would move when the number comes.
+    Badged(Box<Drawn>, usize),
     /// The mark of Start.
     Mark,
 }
@@ -148,6 +150,7 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
+            (Drawn::Badged(a, n), Drawn::Badged(b, m)) => a == b && n == m,
             (Drawn::Mark, Drawn::Mark) => true,
             _ => false,
         }
@@ -255,7 +258,8 @@ impl<'a, 'p> Ui<'a, 'p> {
         match glyph {
             Some(gl) if label.is_empty() => self.p.icon(gl, r, 14.0, fg),
             Some(gl) => {
-                let w = self.p.measure(label, 13.0, 600) + 22.0;
+                // A little more than it takes: widths are not whole numbers.
+                let w = self.p.measure(label, 13.0, 600) + 23.0;
                 let mut row = r.center(w.min(r.w - 12.0), r.h);
                 self.p.icon(gl, row.cut_left(16.0), 14.0, fg);
                 row.cut_left(6.0);
@@ -400,11 +404,32 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// What a picture has free on the left, on the right and above, so that it still grows from the middle of its lower edge.
+pub const ROOM: f32 = 7.0;
+
+/// The number in red at the upper right corner, as on a Mac.
+fn badge(p: &Painter, n: usize, pic: Rect) {
+    let text = if n > 99 { "99+".into() } else { n.to_string() };
+    let h = 15.0;
+    let w = (p.measure(&text, 10.0, 600) + 7.0).max(h);
+    // A long one grows to the left, over the picture.
+    let r = rect(pic.right() + ROOM - 1.0 - w, pic.y - ROOM + 1.0, w, h);
+    p.fill(rect(r.x - 0.5, r.y + 0.5, r.w + 1.0, r.h + 0.5), h / 2.0, Color::BLACK.alpha(0.22));
+    p.fill(r, h / 2.0, smooth_core::color::rgb(0xff3b30));
+    p.text(&text, r, Ui::style(10.0, 600, Color::WHITE, Align::Center));
+}
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
+        Drawn::Badged(d, n) => {
+            let pic = rect(r.x + ROOM, r.y + ROOM, r.w - 2.0 * ROOM, r.h - ROOM);
+            draw_sprite(p, c, d, pic);
+            if *n > 0 {
+                badge(p, *n, pic);
+            }
+        }
         // Four drops around a point.
         Drawn::Mark => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {

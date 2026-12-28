@@ -8,6 +8,7 @@ pub mod audio;
 pub mod clipboard;
 pub mod cursors;
 pub mod files;
+pub mod fonts;
 pub mod image;
 pub mod keys;
 pub mod media;

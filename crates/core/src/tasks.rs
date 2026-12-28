@@ -32,6 +32,38 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
     order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
 }
 
+/// How many messages wait, as messengers write it into the title of their window: `Telegram (8)`, `(3) Discord | …`.
+/// `None`: this title is about something else, such as a document with a number in its name.
+pub fn unread(title: &str, app: &str) -> Option<u32> {
+    let number = |s: &str| s.strip_suffix('+').unwrap_or(s).parse::<u32>().ok().filter(|_| s.starts_with(|c: char| c.is_ascii_digit()));
+    // Telegram puts marks for the direction of writing around names.
+    let title = title.trim_matches(|c: char| c.is_whitespace() || matches!(c, '\u{200e}' | '\u{200f}' | '\u{2068}' | '\u{2069}'));
+    let low = app.to_lowercase();
+    let telegram = ["telegram", "ayugram", "64gram", "kotatogram"].iter().any(|t| low.contains(t));
+    if app.is_empty() {
+        return None;
+    }
+    if let Some((n, rest)) = title.strip_prefix('(').and_then(|t| t.split_once(") ")) {
+        if rest.starts_with(app) {
+            return number(n);
+        }
+    }
+    if let Some((head, n)) = title.strip_suffix(')').and_then(|t| t.rsplit_once('(')) {
+        // In Telegram the name of the open chat stands before it, so whatever is there will do.
+        if telegram || head.trim_end() == app {
+            return number(n).or(telegram.then_some(0));
+        }
+    }
+    (telegram || title.starts_with(app)).then_some(0)
+}
+/// Programs whose notifications are messages from people. Those of others say that something is done or wants an answer.
+pub fn talks(app: &str) -> bool {
+    const THEY: &[&str] = &["whatsapp", "viber", "slack", "teams", "discord", "signal", "skype", "element", "messenger", "outlook", "thunderbird", "mail", "почта", "vk", "вк", "icq"];
+    let low = app.to_lowercase();
+    // "Max" is also a part of other names.
+    low == "max" || low.split(|c: char| !c.is_alphanumeric()).any(|w| THEY.contains(&w))
+}
+
 /// Apps that had no window and have one now.
 pub fn opened<'a>(before: &'a [Task], now: &'a [Task]) -> impl Iterator<Item = &'a Task> {
     now.iter().filter(|t| !t.windows.is_empty() && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty()))
@@ -165,6 +197,33 @@ pub fn own_shortcut<'a>(aumid: &str, shortcuts: &'a [Shortcut], apps: &[(&str, &
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn messages_that_wait() {
+        for (title, app, n) in [
+            ("Telegram (8)", "Telegram", Some(8)),
+            ("Аня Новикова (12)", "Telegram", Some(12)),
+            ("\u{200e}Общий чат @ \u{200e}Группа (9)", "Telegram", Some(9)),
+            ("(1) \u{200e}Аня (работа) @ \u{200e}Группа (11)", "Telegram", Some(11)),
+            ("Аня (не беспокоить)", "Telegram", Some(0)),
+            ("Telegram (3)", "Telegram Desktop", Some(3)),
+            ("Аня", "AyuGram Desktop", Some(0)),
+            ("Telegram", "Telegram", Some(0)),
+            ("(3) Discord | #general | Smooth", "Discord", Some(3)),
+            ("Discord | #general", "Discord", Some(0)),
+            ("(99+) WhatsApp", "WhatsApp", Some(99)),
+            // Not messages.
+            ("(3) A video - YouTube — Mozilla Firefox", "Firefox", None),
+            ("report (2)", "Explorer", None),
+            ("report (2).docx - Word", "Word", None),
+            ("(a) Discord", "Discord", None),
+            ("(", "", None),
+            (")", "Discord", None),
+        ] {
+            assert_eq!(unread(title, app), n, "{title}");
+        }
+        assert!(["WhatsApp", "Почта", "Microsoft Teams", "Outlook (new)", "MAX"].iter().all(|a| talks(a)));
+        assert!(!["Claude", "Steam", "3ds Max", "Vkusno", ""].iter().any(|a| talks(a)));
+    }
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
     }

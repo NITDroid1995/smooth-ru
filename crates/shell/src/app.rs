@@ -1147,6 +1147,15 @@ impl App {
                     self.dirty |= topic::UPDATE;
                 }
             }
+            Msg::Fonts(r) => {
+                if let Err(e) = r {
+                    self.st.cfg.look.mac_windows = false;
+                    self.unsaved.config = true;
+                    self.after(Tick::Save, 400);
+                    self.say(tr("That did not work"), &e);
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Msg::Sf(r) => {
                 match r {
                     Ok(p) if p < 1.0 => self.st.sf = Sf::Loading(p),
@@ -2132,6 +2141,21 @@ impl App {
         self.dirty |= topic::TIMER;
     }
 
+    /// Give Windows the typeface too, or its own back. Every window has to hear of it, which may take a while.
+    pub fn for_windows(&mut self, on: bool) {
+        self.set(|c| c.look.mac_windows = on);
+        let link = self.link.clone();
+        util::thread("fonts", move || {
+            let done = if on {
+                crate::mac::for_windows()
+            } else {
+                crate::mac::leave_windows();
+                Ok(())
+            };
+            link.send(Msg::Fonts(done.map_err(|e| e.message())));
+        });
+        self.dirty |= topic::VIEW;
+    }
     /// Look again which typeface there is.
     pub fn typeface(&mut self) {
         let now = typeface(&self.gfx, &self.st.cfg);

@@ -176,6 +176,8 @@ pub struct Look {
     pub font: String,
     /// A typeface and pointers like on a Mac. A `font` goes before its typeface.
     pub mac: bool,
+    /// Its typeface for the titles and menus of Windows as well.
+    pub mac_windows: bool,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub marquee: bool,
@@ -200,6 +202,8 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    /// How many messages wait, on the icon of the app.
+    pub badges: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -331,6 +335,7 @@ impl Default for Look {
             accent: String::new(),
             font: String::new(),
             mac: false,
+            mac_windows: false,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             marquee: true,
@@ -353,6 +358,7 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            badges: true,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],

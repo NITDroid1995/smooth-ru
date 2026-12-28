@@ -395,11 +395,17 @@ impl App {
                     }
                 };
                 match done {
-                    Ok(()) => self.set(|c| c.look.mac = on),
+                    Ok(()) => {
+                        if !on && self.st.cfg.look.mac_windows {
+                            self.for_windows(false);
+                        }
+                        self.set(|c| c.look.mac = on)
+                    }
                     Err(e) => self.say(tr("That did not work"), &e.message()),
                 }
                 self.dirty |= topic::VIEW;
             }
+            Act::MacWindows(on) => self.for_windows(on && !self.run.trial),
             Act::SfFetch => {
                 if self.st.sf == Sf::No {
                     self.st.sf = Sf::Loading(0.0);
@@ -418,6 +424,9 @@ impl App {
                     self.say(tr("That did not work"), &e.to_string());
                 }
                 self.typeface();
+                if self.st.cfg.look.mac_windows {
+                    self.for_windows(true);
+                }
             }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };

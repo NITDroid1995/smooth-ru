@@ -226,6 +226,8 @@ pub enum Act {
     Set(Change),
     Autostart(bool),
     Mac(bool),
+    /// The typeface for Windows too.
+    MacWindows(bool),
     /// Get San Francisco from Apple.
     SfFetch,
     SfRead,
@@ -650,6 +652,19 @@ impl State {
             all().filter(|a| a.phase == Phase::Working).collect()
         } else {
             waiting
+        }
+    }
+    /// How many messages wait in a program: what the title of its window says, or else its notifications if it is one for messages.
+    pub fn waiting(&self, t: &Task) -> usize {
+        if !self.cfg.bar.badges {
+            return 0;
+        }
+        let name = self.app_name(&t.id);
+        let titles = self.wins.iter().filter(|w| t.windows.contains(&w.hwnd));
+        match titles.filter_map(|w| smooth_core::tasks::unread(&w.title, &name)).max() {
+            Some(n) => n as usize,
+            None if !smooth_core::tasks::talks(&name) => 0,
+            None => self.notes.iter().filter(|n| self.sender(n) == t.id).count(),
         }
     }
     /// Does a program want the user?

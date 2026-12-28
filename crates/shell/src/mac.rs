@@ -88,6 +88,22 @@ pub fn typeface(to: &Shared) -> Sf {
     }
 }
 
+/// The same typeface for what Windows writes itself, until `leave_windows`.
+pub fn for_windows() -> windows::core::Result<()> {
+    let sf = home().join("sf");
+    let (name, files) = if WANTED.iter().all(|f| sf.join(f).is_file()) {
+        (PAIR.0, vec![(sf.join(WANTED[0]), "SF Pro Text Regular (OpenType)"), (sf.join(WANTED[1]), "SF Pro Text Semibold (OpenType)")])
+    } else {
+        let file = home().join("InterVariable.ttf");
+        unpack(&file, INTER)?;
+        ("Inter Variable", vec![(file, "Inter Variable (TrueType)")])
+    };
+    smooth_platform::fonts::put_on(name, &files, &data_dir().join("fonts.txt"))
+}
+pub fn leave_windows() {
+    smooth_platform::fonts::take_off(&data_dir().join("fonts.txt"));
+}
+
 /// Fetched but not agreed to yet.
 fn waiting() -> PathBuf {
     home().join("sf.new")
