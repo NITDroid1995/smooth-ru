@@ -78,7 +78,9 @@ fn helper(exe: &str, of: &str) -> bool {
     // `C:\Steam` belongs to one program, `C:\Windows` and `C:\Program Files` to many.
     let last = home.rsplit('\\').next().unwrap_or_default();
     let shared = home.split('\\').count() < 2 || home.split('\\').any(|f| f == "windows") || ["program files", "program files (x86)", "programs"].contains(&last);
-    !shared && exe.strip_prefix(home).is_some_and(|r| r.starts_with('\\'))
+    // Where a launcher keeps the games it starts. Those are programs of their own.
+    let game = |r: &str| matches!(r.split('\\').nth(1), Some("steamapps" | "games"));
+    !shared && exe.strip_prefix(home).is_some_and(|r| r.starts_with('\\') && !game(r))
 }
 
 /// Programs that only run something somebody else has written. One of them in the Start menu says nothing about the others.
@@ -124,11 +126,16 @@ pub fn group(all: Vec<Proc>) -> Vec<Group> {
     out
 }
 
-/// Sort the list. While somebody points at it, `still` has the files in the order they are in now: a line that jumps away
-/// under the pointer would have another program ended.
-pub fn arrange(v: &mut [Group], by: By, turned: bool, still: Option<&[String]>, name: impl Fn(&str) -> String) {
+/// The order somebody sees while they point at the list, and the line they point at.
+#[derive(Clone, Copy, Debug)]
+pub struct Still<'a> {
+    pub order: &'a [String],
+    pub at: Option<&'a str>,
+}
+/// Sort the list. While somebody points at it, it stays as it is: a line that jumps away under the pointer would have another program
+/// ended. What has just started takes its place among the others all the same, but never above that line, because it would move it.
+pub fn arrange(v: &mut Vec<Group>, by: By, turned: bool, still: Option<Still>, name: impl Fn(&str) -> String) {
     let names: HashMap<String, String> = v.iter().map(|g| (g.exe.clone(), name(&g.exe).to_lowercase())).collect();
-    let places: HashMap<&str, usize> = still.unwrap_or_default().iter().enumerate().map(|(i, e)| (e.as_str(), i)).collect();
     let usual = |a: &Group, b: &Group| {
         let o = match by {
             By::Name => Ordering::Equal,
@@ -143,13 +150,17 @@ pub fn arrange(v: &mut [Group], by: By, turned: bool, still: Option<&[String]>, 
             o
         }
     };
-    v.sort_by(|a, b| match (places.get(a.exe.as_str()), places.get(b.exe.as_str())) {
-        (Some(x), Some(y)) => x.cmp(y),
-        // What has just started waits at the end.
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => usual(a, b),
-    });
+    v.sort_by(usual);
+    let Some(still) = still else { return };
+    let places: HashMap<&str, usize> = still.order.iter().enumerate().map(|(i, e)| (e.as_str(), i)).collect();
+    let (mut old, new): (Vec<Group>, Vec<Group>) = std::mem::take(v).into_iter().partition(|g| places.contains_key(g.exe.as_str()));
+    old.sort_by_key(|g| places[g.exe.as_str()]);
+    for g in new {
+        let place = old.iter().position(|o| usual(&g, o) == Ordering::Less).unwrap_or(old.len());
+        let below = still.at.and_then(|at| old.iter().position(|o| o.exe == at)).map_or(0, |i| i + 1);
+        old.insert(place.max(below), g);
+    }
+    *v = old;
 }
 
 /// Whether a program is meant by what was typed: a part of its name, of its file or the number of a process.
@@ -209,6 +220,18 @@ mod tests {
         assert_eq!(shown(&v), ["edit.exe 2"]);
     }
     #[test]
+    fn a_game_is_not_its_launcher() {
+        let v = group(vec![
+            p(20, 1, r"C:\Program Files (x86)\Steam\steam.exe", 1),
+            p(21, 20, r"C:\Program Files (x86)\Steam\bin\steamwebhelper.exe", 1),
+            p(22, 20, r"C:\Program Files (x86)\Steam\steamapps\common\Game\game.exe", 9),
+            p(23, 22, r"C:\Program Files (x86)\Steam\steamapps\common\Game\crash.exe", 1),
+            p(30, 1, r"D:\Ubisoft\launcher.exe", 1),
+            p(31, 30, r"D:\Ubisoft\games\Other\other.exe", 1),
+        ]);
+        assert_eq!(shown(&v), ["steam.exe 2", "game.exe 2", "launcher.exe 1", "other.exe 1"]);
+    }
+    #[test]
     fn a_number_used_again_is_no_parent() {
         // Process 9 is younger than its "child": the real parent is gone.
         let mut old = p(5, 9, r"C:\Apps\Mail\helper.exe", 1);
@@ -250,9 +273,15 @@ mod tests {
         assert_eq!(order(&v), "acb");
         arrange(&mut v, By::Name, false, None, name);
         assert_eq!(order(&v), "abc");
-        let still: Vec<String> = [r"C:\c\c.exe", r"C:\gone.exe", r"C:\a\a.exe"].map(String::from).into();
-        arrange(&mut v, By::Memory, false, Some(&still), name);
-        assert_eq!(order(&v), "cab", "the new one comes last, the others stay");
+        // `b` has just started and is the largest.
+        let seen: Vec<String> = [r"C:\c\c.exe", r"C:\gone.exe", r"C:\a\a.exe"].map(String::from).into();
+        let mut held = |at| {
+            arrange(&mut v, By::Memory, false, Some(Still { order: &seen, at }), name);
+            order(&v)
+        };
+        assert_eq!(held(None), "bca");
+        assert_eq!(held(Some(r"C:\c\c.exe")), "cba", "not above the line somebody points at");
+        assert_eq!(held(Some(r"C:\a\a.exe")), "cab");
     }
     #[test]
     fn found_by_name_file_and_number() {

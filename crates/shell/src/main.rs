@@ -95,6 +95,8 @@ fn main() {
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => taskbar::restore(),
+        // Another copy of us may not end them, and the user has said that this one may.
+        smooth_platform::procs::ARGUMENT => std::process::exit(smooth_platform::procs::serve(&args[1..])),
         // Another copy of us wants the pages of a PDF.
         smooth_platform::pdf::ARGUMENT => drop(smooth_platform::pdf::serve(arg(1))),
         "--quit" => {

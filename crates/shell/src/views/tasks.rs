@@ -33,7 +33,9 @@ fn page_name(p: Tasks) -> &'static str {
 /// The programs of the list, as far as they are meant by what was typed.
 pub fn shown(st: &State) -> Vec<&Group> {
     let q = st.draft(Field::Tasks);
-    st.procs.iter().filter(|g| smooth_core::procs::meant(g, &name(st, &g.exe), q)).collect()
+    let low = q.trim().to_lowercase();
+    let serves = |g: &Group| !low.is_empty() && g.all.iter().any(|p| st.services.get(&p.pid).is_some_and(|s| s.to_lowercase().contains(&low)));
+    st.procs.iter().filter(|g| smooth_core::procs::meant(g, &name(st, &g.exe), q) || serves(g)).collect()
 }
 /// What a program is called: as in the Start menu, or what its file says.
 pub fn name(st: &State, exe: &str) -> String {
@@ -253,8 +255,10 @@ fn line(ui: &mut Ui, mut r: Rect, p: &Proc) {
     if ui.p.sees(r) {
         numbers(ui, &mut r, p.cpu, p.memory, p.io, false);
         r.cut_left(56.0);
-        let w = ui.p.measure(file, 12.0, 400) + 10.0;
-        ui.text(file, r.cut_left(w.min(r.w)), 12.0, 400, c.dim);
+        // Sixty lines that all say `svchost.exe` say nothing.
+        let what = ui.st.services.get(&p.pid).map_or(file, |s| s.as_str());
+        let w = ui.p.measure(what, 12.0, 400) + 10.0;
+        ui.text(what, r.cut_left(w.min(r.w - 50.0)), 12.0, 400, c.dim);
         ui.text(&p.pid.to_string(), r, 12.0, 400, c.faint);
     }
 }

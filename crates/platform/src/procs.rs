@@ -46,6 +46,8 @@ pub struct Look {
     pub procs: Vec<Proc>,
     pub threads: u32,
     pub handles: u32,
+    /// What a process does for others, by its number.
+    pub services: HashMap<u32, Vec<Service>>,
 }
 
 #[derive(Default)]
@@ -59,6 +61,8 @@ pub struct Watch {
     total: u64,
     at: Option<Instant>,
     room: Vec<u64>,
+    /// They seldom change, so they are asked for only now and then.
+    services: Option<(Instant, HashMap<u32, Vec<Service>>)>,
 }
 
 impl Watch {
@@ -115,6 +119,10 @@ impl Watch {
             at += r.next as usize;
         }
         (self.seen, self.paths, self.total, self.at) = (seen, paths, total, Some(now));
+        if self.services.as_ref().is_none_or(|s| now - s.0 > Duration::from_secs(5)) {
+            self.services = Some((now, services()));
+        }
+        out.services = self.services.as_ref().map(|s| s.1.clone()).unwrap_or_default();
         out
     }
 
@@ -204,42 +212,124 @@ pub fn end(pid: u32, born: u64) -> End {
         r
     }
 }
-/// The same with the rights of an administrator. Windows asks the user first; `false` if they say no or it did not help.
-/// Blocks until then.
-pub fn end_as_admin(all: &[(u32, u64)]) -> bool {
-    // While we hold on to a process, nobody else gets its number, however long the question stays open.
-    let held: Vec<(u32, HANDLE)> = all.iter().filter_map(|&(pid, born)| hold(pid, born).map(|h| (pid, h))).collect();
-    let mut done = !held.is_empty();
-    if done {
-        let tool = std::env::var("SystemRoot").unwrap_or_default() + r"\System32\taskkill.exe";
-        let list: String = held.iter().map(|p| format!(" /PID {}", p.0)).collect();
-        done = crate::util::run_hidden(&tool, &format!("/F{list}"), true);
-    }
-    let alive = |h: HANDLE| {
-        let mut code = 0;
-        unsafe { GetExitCodeProcess(h, &mut code) }.is_ok() && code == STILL_ACTIVE.0 as u32
-    };
-    for _ in 0..30 {
-        if !done || !held.iter().any(|p| alive(p.1)) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    done &= !held.iter().any(|p| alive(p.1));
-    for p in held {
-        let _ = unsafe { CloseHandle(p.1) };
-    }
-    done
+/// What a copy of us is started with to end processes as an administrator, followed by their numbers and when they started.
+pub const ARGUMENT: &str = "--end";
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Done,
+    /// The user would rather not.
+    No,
+    Failed,
 }
-fn hold(pid: u32, born: u64) -> Option<HANDLE> {
-    unsafe {
-        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let (mut a, mut b, mut k, mut u) = Default::default();
-        if GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u).is_ok() && crate::stats::ft(a) == born {
-            return Some(p);
+/// The same with the rights of an administrator. Windows asks the user first. Blocks until it is over.
+///
+/// Another copy of us does it, and not `taskkill`: about a service we may not even ask whether its number still belongs to it, so whoever
+/// is allowed to has to look.
+pub fn end_as_admin(all: &[(u32, u64)]) -> Asked {
+    let list: String = all.iter().map(|(pid, born)| format!(" {pid}:{born}")).collect();
+    let Ok(me) = std::env::current_exe() else { return Asked::Failed };
+    match crate::util::run_as_admin(&me.to_string_lossy(), &format!("{ARGUMENT}{list}"), Duration::from_secs(60)) {
+        Ok(Some(0)) => Asked::Done,
+        Ok(_) => Asked::Failed,
+        Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Asked::No,
+        Err(_) => Asked::Failed,
+    }
+}
+/// The other copy: how many it could not end.
+pub fn serve(args: &[String]) -> i32 {
+    see_all();
+    let l = Watch::default().look();
+    let mut left = 0;
+    for a in args {
+        let Some((pid, born)) = a.split_once(':').and_then(|(p, b)| Some((p.parse::<u32>().ok()?, b.parse::<u64>().ok()?))) else { continue };
+        let Some(p) = l.procs.iter().find(|p| p.pid == pid && p.born == born) else { continue };
+        // Whoever has started us, this must not end the session.
+        if p.needed {
+            left += 1;
+            continue;
         }
+        // Windows starts a service again that has only gone away. One that was told to stop stays so.
+        let told = l.services.get(&pid).is_some_and(|s| s.iter().any(|s| stop(&s.name)));
+        for _ in 0..if told { 30 } else { 0 } {
+            if !alive(pid, born) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if alive(pid, born) && end(pid, born) == End::Denied {
+            left += 1;
+        }
+    }
+    left
+}
+fn alive(pid: u32, born: u64) -> bool {
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let ((mut a, mut b, mut k, mut u), mut code) = (Default::default(), 0);
+        let same = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u).is_ok() && crate::stats::ft(a) == born;
+        let runs = GetExitCodeProcess(p, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
         let _ = CloseHandle(p);
-        None
+        same && runs
+    }
+}
+/// An administrator may look at the processes of the system only after saying so.
+fn see_all() {
+    use windows::Win32::Security::*;
+    unsafe {
+        let mut t = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut t).is_err() {
+            return;
+        }
+        let mut p = TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() };
+        p.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        if LookupPrivilegeValueW(None, SE_DEBUG_NAME, &mut p.Privileges[0].Luid).is_ok() {
+            let _ = AdjustTokenPrivileges(t, false, Some(&p), 0, None, None);
+        }
+        let _ = CloseHandle(t);
+    }
+}
+
+/// A service of Windows or of a program that runs all the time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Service {
+    pub name: String,
+    /// For people.
+    pub title: String,
+}
+/// Those that run, by their process. Several can share one.
+pub fn services() -> HashMap<u32, Vec<Service>> {
+    use windows::Win32::System::Services::*;
+    let mut out: HashMap<u32, Vec<Service>> = HashMap::new();
+    unsafe {
+        let Ok(m) = OpenSCManagerW(None, None, SC_MANAGER_ENUMERATE_SERVICE) else { return out };
+        let (mut size, mut n) = (0, 0);
+        let _ = EnumServicesStatusExW(m, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_ACTIVE, None, &mut size, &mut n, None, None);
+        // Some more room, for one that starts in between.
+        let mut b = vec![0u64; size as usize / 8 + 1024];
+        let room = std::slice::from_raw_parts_mut(b.as_mut_ptr() as *mut u8, b.len() * 8);
+        if EnumServicesStatusExW(m, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_ACTIVE, Some(room), &mut size, &mut n, None, None).is_ok() {
+            for s in std::slice::from_raw_parts(b.as_ptr() as *const ENUM_SERVICE_STATUS_PROCESSW, n as usize) {
+                let text = |p: PWSTR| p.to_string().unwrap_or_default();
+                out.entry(s.ServiceStatusProcess.dwProcessId).or_default().push(Service { name: text(s.lpServiceName), title: text(s.lpDisplayName) });
+            }
+        }
+        let _ = CloseServiceHandle(m);
+    }
+    out
+}
+/// Whether it has heard us.
+fn stop(name: &str) -> bool {
+    use windows::Win32::System::Services::*;
+    unsafe {
+        let Ok(m) = OpenSCManagerW(None, None, SC_MANAGER_CONNECT) else { return false };
+        let done = OpenServiceW(m, &HSTRING::from(name), SERVICE_STOP).is_ok_and(|s| {
+            let mut now = SERVICE_STATUS::default();
+            let r = ControlService(s, SERVICE_CONTROL_STOP, &mut now).is_ok();
+            let _ = CloseServiceHandle(s);
+            r
+        });
+        let _ = CloseServiceHandle(m);
+        done
     }
 }
 
@@ -365,14 +455,29 @@ mod tests {
         assert_eq!(child.wait().unwrap().code(), Some(1));
     }
     #[test]
-    fn a_number_is_held_only_for_its_process() {
-        let me = std::process::id();
-        let born = Watch::default().look().procs.iter().find(|p| p.pid == me).unwrap().born;
-        assert!(hold(me, born + 1).is_none());
-        let h = hold(me, born).unwrap();
-        unsafe { CloseHandle(h) }.unwrap();
-        // Nothing of it is there any more, so nobody is asked for anything.
-        assert!(!end_as_admin(&[(me, born + 1)]));
+    fn services_are_known_by_their_process() {
+        let all = services();
+        let l = Watch::default().look();
+        // Any Windows has a few dozen of them, in processes we have in the list too.
+        assert!(all.len() > 10 && all.values().flatten().all(|s| !s.name.is_empty() && !s.title.is_empty()));
+        assert!(all.keys().filter(|pid| l.procs.iter().any(|p| p.pid == **pid)).count() * 10 > all.len() * 8);
+    }
+    #[test]
+    fn the_copy_with_rights_ends_only_what_was_meant() {
+        use std::os::windows::process::CommandExt;
+        let start = || std::process::Command::new("ping.exe").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).spawn().unwrap();
+        let (mut one, mut two) = (start(), start());
+        let l = Watch::default().look();
+        let born = |pid| l.procs.iter().find(|p| p.pid == pid).unwrap().born;
+        let needed = l.procs.iter().find(|p| p.needed && p.pid > 4).unwrap();
+        // The right one; another that only has the number; nonsense; and one Windows needs.
+        let args = [format!("{}:{}", one.id(), born(one.id())), format!("{}:{}", two.id(), born(two.id()) + 1), "x".into(), "12".into()];
+        assert_eq!(serve(&args), 0);
+        assert_eq!(one.wait().unwrap().code(), Some(1));
+        assert!(two.try_wait().unwrap().is_none(), "somebody else's number");
+        assert_eq!(serve(&[format!("{}:{}", needed.pid, needed.born)]), 1);
+        two.kill().unwrap();
+        two.wait().unwrap();
     }
     #[test]
     fn the_busiest_part_of_the_card() {

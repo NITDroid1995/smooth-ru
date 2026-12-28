@@ -112,6 +112,15 @@ fn main() {
                     println!("{:>5.1}% {:>6} MB {:>8.0} KB/s {} {} x{}", g.cpu * 100.0, g.memory >> 20, g.io / 1024.0, if g.needed() { "keep" } else { "    " }, util::file_stem(&g.exe), g.all.len());
                 }
             }
+            "groups" => {
+                // Every process: which line it is in, and whether it could be ended from here.
+                let l = procs::Watch::default().look();
+                for g in smooth_core::procs::group(l.procs) {
+                    for p in &g.all {
+                        println!("{}\t{}\t{}\t{}", p.pid, util::file_stem(&g.exe), p.exe, p.needed);
+                    }
+                }
+            }
             "selected" => {
                 let l = wins::Lister::default();
                 println!("in a list: {}", selection::in_a_list());

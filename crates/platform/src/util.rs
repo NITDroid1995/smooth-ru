@@ -281,6 +281,28 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         r.0 as isize > 32
     }
 }
+/// Run something as an administrator, for which Windows asks the user, and wait for what it says at its end. Nothing if that takes too
+/// long.
+pub fn run_as_admin(target: &str, args: &str, time: std::time::Duration) -> Result<Option<u32>> {
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    let (file, args) = (HSTRING::from(target), HSTRING::from(args));
+    let mut i = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe {
+        ShellExecuteExW(&mut i)?;
+        let mut code = 0;
+        let over = WaitForSingleObject(i.hProcess, time.as_millis() as u32) == WAIT_OBJECT_0 && GetExitCodeProcess(i.hProcess, &mut code).is_ok();
+        let _ = CloseHandle(i.hProcess);
+        Ok(over.then_some(code))
+    }
+}
 /// Run a tool nobody needs to see. As an administrator Windows asks first; `false` if the user says no.
 pub fn run_hidden(target: &str, args: &str, admin: bool) -> bool {
     unsafe { ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), None, SW_HIDE).0 as isize > 32 }

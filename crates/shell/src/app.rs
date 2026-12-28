@@ -15,6 +15,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
+use smooth_core::procs::Still;
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
@@ -542,6 +543,7 @@ impl App {
             }
             drop(icons);
             (st.procs, st.opened, st.startup, self.looked) = Default::default();
+            self.st.services.clear();
         }
         let stats = tasks || widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
@@ -1155,7 +1157,12 @@ impl App {
             Msg::Glance(path, size, found) => self.glanced(path, size, found),
             Msg::Archive(d) => self.archive_done(d),
             Msg::TakeOut(at, wanted, password, to) => self.unpack(at, wanted, password, to),
-            Msg::Refused(name) => self.say(tr("Windows did not allow it"), &name),
+            Msg::Ended(name, r) => {
+                if r == smooth_platform::procs::Asked::Failed {
+                    self.say(tr("Windows did not allow it"), &name);
+                }
+                self.after(Tick::Stats, 100);
+            }
             Msg::Copied(c) => self.copied(c),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
@@ -1938,7 +1945,8 @@ impl App {
         st.hung = st.wins.iter().filter(|w| wins::hung(w.hwnd)).map(|w| w.pid).collect();
         // Whoever points at a line is about to press it, so it has to stay where it is.
         let used = self.hover.is_some_and(|h| h.1 == Slot::Sheet) || self.focus.is_some_and(|f| f.1 == Slot::Sheet);
-        let still: Option<Vec<String>> = (used && self.looked > 1).then(|| st.procs.iter().map(|g| g.exe.clone()).collect());
+        let seen: Option<Vec<String>> = (used && self.looked > 1).then(|| st.procs.iter().map(|g| g.exe.clone()).collect());
+        st.services = l.services.into_iter().map(|(pid, s)| (pid, s.into_iter().map(|s| s.title).collect::<Vec<_>>().join(", "))).collect();
         st.procs = smooth_core::procs::group(l.procs);
         let new: Vec<String> = st.procs.iter().map(|g| &g.exe).filter(|e| e.contains(":\\") && !st.names.contains_key(*e)).cloned().collect();
         if !new.is_empty() {
@@ -1947,9 +1955,19 @@ impl App {
             }
             jobs::describe_all(&self.link, new);
         }
-        self.sort_tasks(still.as_deref());
+        let at = self.pointed_at();
+        self.sort_tasks(seen.as_deref().map(|order| Still { order, at: at.as_deref() }));
     }
-    pub fn sort_tasks(&mut self, still: Option<&[String]>) {
+    /// The program whose line is under the pointer, or has the focus.
+    fn pointed_at(&self) -> Option<String> {
+        let (w, slot, place) = self.hover.and_then(|(w, s, p)| Some((w, s, p?))).or(self.focus).filter(|h| h.1 == Slot::Sheet)?;
+        let s = &self.screens.iter().find(|s| s.input == w)?.spot(slot, place)?.0;
+        match (&s.alt, &s.act) {
+            (Act::Open(What::Menu(Menu::Program(exe))), _) | (_, Act::TaskEnd(exe, _)) => Some(exe.clone()),
+            _ => None,
+        }
+    }
+    pub fn sort_tasks(&mut self, still: Option<Still>) {
         let mut v = std::mem::take(&mut self.st.procs);
         smooth_core::procs::arrange(&mut v, self.st.by.0, self.st.by.1, still, |e| crate::views::tasks::name(&self.st, e));
         self.st.procs = v;

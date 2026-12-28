@@ -494,6 +494,8 @@ pub struct State {
     pub by: (By, bool),
     /// The programs whose processes are shown one by one.
     pub opened: HashSet<String>,
+    /// What services a process has, by its number.
+    pub services: HashMap<u32, String>,
     /// Processes with a window that does not answer.
     pub hung: HashSet<u32>,
     /// Processes, threads, handles.
@@ -607,6 +609,7 @@ impl State {
             procs: vec![],
             by: (By::Memory, false),
             opened: Default::default(),
+            services: Default::default(),
             hung: Default::default(),
             counts: Default::default(),
             up_for: 0,

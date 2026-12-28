@@ -49,8 +49,8 @@ pub enum Msg {
     Archive(crate::archives::Done),
     /// The folder was chosen: out of which archive, what, its password and where to.
     TakeOut(PathBuf, Option<Vec<usize>>, Option<String>, PathBuf),
-    /// A program that could not be ended.
-    Refused(String),
+    /// What came of ending a program as an administrator.
+    Ended(String, os::procs::Asked),
     Copied(Copied),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
@@ -340,9 +340,8 @@ pub fn hardware(link: &Link) {
 pub fn end_as_admin(link: &Link, name: String, all: Vec<(u32, u64)>) {
     let link = link.clone();
     thread("end", move || {
-        if !os::procs::end_as_admin(&all) {
-            link.send(Msg::Refused(name));
-        }
+        let r = os::procs::end_as_admin(&all);
+        link.send(Msg::Ended(name, r));
     });
 }
 pub fn startup(link: &Link) {
