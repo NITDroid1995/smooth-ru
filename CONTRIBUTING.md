@@ -1,20 +1,25 @@
-# Changing Smooth
+# Как менять Smooth
 
-Start with [docs/DESIGN.md](docs/DESIGN.md); it is short and says which rules must hold.
-Questions about the code are welcome in `#development` on [Discord](https://discord.gg/ypYdthMUR6); bugs and changes belong here on GitHub.
+Начните с [docs/DESIGN.md](docs/DESIGN.md): он короткий и говорит, какие правила должны соблюдаться.
 
-## Building
+Это русский форк. Перевод и отличия форка живут здесь, в [by-sonic/smooth-ru](https://github.com/by-sonic/smooth-ru). Всё, что касается самой программы, лучше сразу
+предлагать автору, в [fursonek/smooth](https://github.com/fursonek/smooth): тогда это получат все. Вопросы о коде там задают в `#development` в [Discord](https://discord.gg/ypYdthMUR6), на английском.
 
-[Rust](https://rustup.rs) and the Visual Studio C++ build tools are all that is needed.
+## Сборка
+
+Нужны только [Rust](https://rustup.rs) и средства сборки C++ из Visual Studio.
 
 ```
-cargo build -p smooth-shell --profile fast     builds in seconds, runs like the release
-target\fast\smooth.exe --try                   beside your taskbar, no keys taken
+cargo build -p smooth-shell --profile fast     собирается за секунды, работает как релиз
+target\fast\smooth.exe --try                   рядом с панелью задач, клавиши не перехватываются
 ```
 
-Please use `--try` while working. If you do hide the taskbar and something goes wrong, `smooth --restore` brings it back.
+Пожалуйста, во время работы используйте `--try`. Если вы всё же скрыли панель задач и что-то пошло не так, её вернёт `smooth --restore`.
 
-## Before you send a change
+Если `link.exe` завершается с кодом 1104, папка проекта лежит слишком глубоко: линкер не открывает пути длиннее 260 символов. Помогает
+короткая папка сборки, например `cargo build --release --target-dir C:\t`. С тулчейном `gnu` программа собирается, но с конфликтом манифестов, поэтому берите `msvc`.
+
+## Прежде чем отправить изменение
 
 ```
 cargo fmt --all
@@ -22,47 +27,61 @@ cargo clippy --workspace --all-targets
 cargo test --workspace
 ```
 
-- Logic belongs in `core`, with a test. A bug that can be tested gets a test that failed before the fix.
-- A change to a view comes with a picture: `smooth --render home out.png`, dark and light, and once with `de` or `ru`, whose texts are
-  longer. It also says which texts did not fit.
-- Nothing may run while nothing happens. After a change to timers or animations, look at the processor time of an idle copy.
-- Anything near the taskbar must survive `taskkill /F` at any moment.
-- `unsafe` stays in `platform`, `compose` and the few window files of `shell`, close to the call that needs it.
-- Texts of the interface go through `tr("…")`. English is the key; the other languages are files in `crates/core/src/lang/`, one line each.
-  A sentence with a value in it is one text with `{}`, never pieces put together, because the order of words differs.
-- New dependencies need a reason. There are few on purpose.
+- Логике место в `core`, вместе с тестом. Ошибка, которую можно проверить тестом, получает тест, который до исправления падал.
+- К изменению вида прикладывается картинка: `smooth --render home out.png`, тёмная и светлая, и ещё одна с `de` или `ru`, где тексты
+  длиннее. Команда заодно говорит, какие тексты не поместились.
+- Пока ничего не происходит, ничего не должно работать. После изменений в таймерах или анимации посмотрите на процессорное время простаивающей копии.
+- Всё, что рядом с панелью задач, должно пережить `taskkill /F` в любой момент.
+- `unsafe` остаётся в `platform`, `compose` и нескольких оконных файлах `shell`, рядом с вызовом, которому он нужен.
+- Тексты интерфейса проходят через `tr("…")`. Английский текст — это ключ, остальные языки — файлы в `crates/core/src/lang/`, по строке на текст.
+  Предложение со значением внутри — это один текст с `{}`, а не склейка из кусков, потому что порядок слов в языках разный.
+- Новой зависимости нужна причина. Их мало намеренно.
 
-## Languages
+## Языки
 
-A better translation is a change to one line in one file, and very welcome. Another language is a copy of `lang/pl.txt` and its name in
-`languages!` in `i18n.rs`; the list in the settings, the detection of the language of Windows and `--render` pick it up, and a test checks that the file has
-everything the others have. At the top of a file:
+Перевод получше — это правка одной строки в одном файле, и ей всегда рады. Новый язык — это копия `lang/pl.txt` и его имя в
+`languages!` в `i18n.rs`. Список в настройках, определение языка Windows и `--render` подхватят его сами, а тест проверит, что в файле есть
+всё, что есть в остальных. В начале файла:
 
-- `@tags`: what Windows calls the language, such as `zh-TW|zh-HK`. Only needed when it is not the name of the file.
-- `@plural`: how many forms a number has: `one`, `one-other`, `french`, `czech`, `polish` or `east-slavic`. The texts with `one|many` as the key need as many forms.
-  The number goes in front, or where a form has `{}`.
-- `@long_date`, `@month_year`, `@months` (as in a date), `@months_nominative` (on their own), `@days`, `@days_short`, `@units`.
-- `@add_…`: words that are understood when somebody adds an appointment or starts a timer, with commas between them. `@add_short` are those names of days
-  that are also ordinary words, `@add_joiners` the words in front of a day or a time ("on", "at"), `@add_at` those of them that only stand before a time.
+- `@tags`: как этот язык называет Windows, например `zh-TW|zh-HK`. Нужно, только если это не имя файла.
+- `@plural`: сколько форм у числа: `one`, `one-other`, `french`, `czech`, `polish` или `east-slavic`. Текстам с ключом вида `one|many` нужно столько же форм.
+  Число ставится впереди или туда, где в форме стоит `{}`.
+- `@long_date`, `@month_year`, `@months` (как в дате), `@months_nominative` (сами по себе), `@days`, `@days_short`, `@units`.
+- `@add_…`: слова, которые понимаются, когда добавляют событие или запускают таймер, через запятую. `@add_short` — те названия дней,
+  которые ещё и обычные слова, `@add_joiners` — слова перед днём или временем («в», «на»), `@add_at` — те из них, что стоят только перед временем.
+  `@add_am` и `@add_pm` — части суток («утра», «вечера»), а `@add_half = behind` говорит, что они стоят только после времени.
 
-Look at the result with `smooth --render settings-general out.png de`, and at narrow places such as `quick`, `home`, `settings-bar` and `settings-ai`.
-The command names the texts that were cut.
+Посмотрите на результат командой `smooth --render settings-general out.png ru` и на узкие места: `quick`, `home`, `settings-bar` и `settings-ai`.
+Команда назовёт тексты, которые обрезались.
 
-## Making a release
+В русском переводе держимся слов из самой Windows («Не беспокоить», «Проводник», «Диспетчер задач») и этих названий: панель (bar), островок (island),
+капсула (pill), главная панель (home panel), «Сохранённое» (stash).
 
-1. Write a section `## x.y.z` at the top of [CHANGELOG.md](CHANGELOG.md). It is the text of the release and what people read before they update.
-   Use headings, lists and plain sentences; the program shows nothing else.
-2. Set the same version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` follows.
-3. Commit, then `git tag vx.y.z` and `git push origin main vx.y.z`.
+## Как подтянуть изменения автора
 
-[The workflow](.github/workflows/release.yml) compares the three, tests, builds, publishes and tells the Discord server. Every copy of Smooth offers the new version within six hours,
-so try the build before the tag. To take a release back, delete it on GitHub and publish a higher number: nobody goes back to a lower one.
+```
+git remote add upstream https://github.com/fursonek/smooth.git
+git fetch upstream
+git merge upstream/main
+```
 
-## Reporting a problem
+Конфликты ожидаемы в `README.md`, `CHANGELOG.md` и других переведённых документах. В коде отличий мало, они перечислены в [README](README.md#чем-отличается-форк).
 
-Say which build of Windows you have (`winver`), how many screens and at what scaling, and whether it also happens with `--try`. If Smooth ended by itself,
-add `%LOCALAPPDATA%\Smooth\crash.txt`.
+## Как выпустить версию
 
-## Licence
+1. Напишите раздел `## x.y.z` в начале [CHANGELOG.md](CHANGELOG.md). Это текст релиза и то, что люди читают перед обновлением.
+   Используйте заголовки, списки и простые предложения: ничего другого программа не показывает.
+2. Поставьте ту же версию в `Cargo.toml` и выполните `cargo check`, чтобы `Cargo.lock` её подхватил.
+3. Сделайте коммит, затем `git tag vx.y.z` и `git push origin main vx.y.z`.
 
-Contributions to `motion`, `shapes` and `compose` are under MIT or Apache-2.0, at the choice of whoever uses them; everything else is under GPL-3.0.
+[Процесс](.github/workflows/release.yml) сверяет все три, проверяет, собирает и публикует. В форке GitHub Actions сначала надо включить на вкладке Actions. Каждая копия Smooth предложит новую версию в течение шести часов,
+поэтому попробуйте сборку до тега. Чтобы отозвать релиз, удалите его на GitHub и опубликуйте больший номер: на меньший никто не вернётся.
+
+## Как сообщить о проблеме
+
+Назовите сборку Windows (`winver`), число экранов и их масштаб и скажите, бывает ли то же самое с `--try`. Если Smooth завершился сам,
+приложите `%LOCALAPPDATA%\Smooth RU\crash.txt`.
+
+## Лицензия
+
+Вклад в `motion`, `shapes` и `compose` — под MIT или Apache-2.0, на выбор того, кто их использует. Всё остальное — под GPL-3.0.

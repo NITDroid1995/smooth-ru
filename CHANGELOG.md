@@ -1,193 +1,193 @@
-# Changes
+# Изменения
 
-What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
-those who use Smooth: what they will notice, in plain words.
+То, что стоит здесь под номером версии, становится текстом её релиза, и это же программа показывает перед обновлением. Поэтому написано для
+тех, кто пользуется Smooth: что они заметят, простыми словами.
 
 ## 0.6.0
 
-### New
+### Новое
 
-- Smooth speaks 16 languages: English, Czech, German, Spanish, French, Italian, Hungarian, Polish, Portuguese, Vietnamese, Turkish,
-  Russian, Japanese, Korean, and Chinese in both ways of writing. It follows the language of Windows, or the one you choose under
-  Settings → General.
-- "Dentist tomorrow 3pm" works in all of them, and so does a timer. Smooth also understands the languages of the keyboards you have
-  installed.
-- A button in the corner shows the desktop, and a second click brings your windows back. Turn on "Show desktop" under Settings → Bar →
-  Islands. It can be dragged along the bar like the others.
-- Win and Alt+Tab can open Smooth in full-screen games too. They follow what you chose under Settings → Shortcuts.
-- Win+N opens the notifications, Win+Ctrl+V the volume of each app, and Ctrl+Esc opens Start.
-- The clipboard list has a button that clears everything you did not keep, and buttons to copy, keep and delete on the chosen row.
-- The limits of Claude can come from the Claude app, without Claude Code. Choose it under Settings → AI limits.
-- A click on the cover or the title of a song opens its player.
-- Alt+Tab shows a picture of minimized windows.
-- Your own events count down in the pill, not only those from calendar links.
-- The list of Wi-Fi networks has a button to look again.
-- Every download comes with a checksum and a proof that it was built from the public code.
+- Smooth говорит на 16 языках: английском, чешском, немецком, испанском, французском, итальянском, венгерском, польском, португальском, вьетнамском, турецком,
+  русском, японском, корейском и китайском в обеих письменностях. Язык берётся из Windows или тот, что вы выберете в
+  Настройки → Общие.
+- «Стоматолог завтра в 15:00» работает на всех этих языках, и таймер тоже. Кроме того, Smooth понимает языки клавиатур, которые у вас
+  установлены.
+- Кнопка в углу показывает рабочий стол, а второе нажатие возвращает окна. Включите «Показать рабочий стол» в Настройки → Панель →
+  Островки. Её можно перетаскивать вдоль панели, как и остальные.
+- Win и Alt+Tab могут открывать Smooth и в полноэкранных играх. Они следуют тому, что вы выбрали в Настройки → Горячие клавиши.
+- Win+N открывает уведомления, Win+Ctrl+V — громкость каждого приложения, Ctrl+Esc — «Пуск».
+- В списке скопированного есть кнопка, которая удаляет всё незакреплённое, и кнопки «копировать», «закрепить» и «удалить» на выбранной строке.
+- Лимиты Claude могут приходить из приложения Claude, без Claude Code. Выберите это в Настройки → Лимиты ИИ.
+- Нажатие на обложку или название песни открывает её проигрыватель.
+- Alt+Tab показывает изображение свёрнутых окон.
+- В капсуле идёт отсчёт и до ваших собственных событий, а не только до тех, что из календарей по ссылке.
+- В списке сетей Wi-Fi есть кнопка, чтобы поискать ещё раз.
+- К каждой загрузке прилагаются контрольная сумма и доказательство, что она собрана из открытого кода.
 
-### Better
+### Лучше
 
-- The settings stay open next to other windows, so you can look something up while you change them.
-- Login codes from notifications are not written to the disk, unless you keep one. Those that older versions kept there are removed.
-- Notifications are read only while something shows them, and only when there are new ones.
-- The bars of the player follow the music, also when it is quiet or plays on another output.
-- Live wallpapers keep moving while a panel is open.
-- Panels leave the disks and the power settings alone until something shows them, so they open faster.
-- Search finds names with more accents without typing them, and knows more kinds of web addresses.
-- Chinese, Japanese and Korean text is drawn inside the field while you compose it.
-- Removing Smooth leaves nothing behind that it added elsewhere.
-- The language no longer depends on your region. With Windows in English, Smooth is in English.
+- Настройки остаются открытыми рядом с другими окнами, поэтому можно что-то посмотреть, пока вы их меняете.
+- Коды входа из уведомлений не пишутся на диск, если вы их не закрепили. Те, что сохранили там старые версии, удаляются.
+- Уведомления читаются, только пока что-то их показывает, и только когда появились новые.
+- Полоски проигрывателя следуют за музыкой, даже если она тихая или играет на другом устройстве.
+- Живые обои продолжают двигаться, пока открыта панель.
+- Панели не трогают диски и настройки питания, пока что-то их не показывает, поэтому открываются быстрее.
+- Поиск находит имена с диакритикой, даже если набирать их без неё, и знает больше видов веб-адресов.
+- Китайский, японский и корейский текст рисуется прямо в поле, пока вы его составляете.
+- После удаления Smooth не остаётся ничего, что он добавил в других местах.
+- Язык больше не зависит от региона. Если Windows на английском, Smooth тоже на английском.
 
-### Fixed
+### Исправлено
 
-- The Start menu of Windows should no longer open together with ours. That happened with games like Counter-Strike 2, on a busy PC, and
-  next to PowerToys. If it still does for you, tell us in which game.
-- Start opens only when Win was pressed alone, not after a longer shortcut.
-- The taskbar of Windows hides also when Smooth starts before it. A restart of Explorer is no longer held up, and icons in the background
-  come back after it.
-- With space reserved for the bar, windows end where it begins again.
-- The bar stays while the menu of an icon in the background is open. Their menus open next to them, and a double click reaches them.
-- Notifications of Windows make their sound again.
-- Smooth joins WPA3 and older WPA networks, and keeps a saved network when joining fails.
-- The brightness of a laptop screen is right on battery, and quick settings notice the charger and waking up.
-- Previews of windows come back after the graphics driver was reset.
-- A window closed in Alt+Tab no longer leaves a gap, and a last row that is not full stands in the middle.
-- "Draw on it" opens the picture in newer versions of the Snipping Tool.
-- Space on a button no longer types a space into the search field as well.
-- Cleared notifications stay cleared.
-- The pill names only programs that really use the microphone.
-- The limits of Codex come from the newest session of the account you use.
-- Events that repeat once a quarter, every two weeks or on extra dates show on the right days.
-- Login codes that look like a year are found, and telephone numbers are not taken for one.
-- The calculator reads 5,000 as five thousand, and a price is no longer taken for a time.
-- A copy of more than 500 files is kept whole.
-- "Run as administrator" keeps what a shortcut hands to its program.
-- Steam games are in Start once, not twice.
+- Меню «Пуск» Windows больше не должно открываться вместе с нашим. Так бывало в играх вроде Counter-Strike 2, на загруженном компьютере и
+  рядом с PowerToys. Если у вас это ещё случается, скажите, в какой игре.
+- «Пуск» открывается, только если Win нажали одну, а не после более длинного сочетания.
+- Панель задач Windows скрывается и тогда, когда Smooth запустился раньше неё. Перезапуск Проводника больше не задерживается, а фоновые значки
+  после него возвращаются.
+- Когда для панели зарезервировано место, окна снова заканчиваются там, где она начинается.
+- Панель остаётся на месте, пока открыто меню фонового значка. Меню открываются рядом с ними, а двойной щелчок до них доходит.
+- Уведомления Windows снова звучат.
+- Smooth подключается к сетям WPA3 и к старым WPA и сохраняет сеть, если подключиться не вышло.
+- Яркость экрана ноутбука верна и от батареи, а быстрые настройки замечают зарядку и выход из сна.
+- Миниатюры окон возвращаются после перезапуска видеодрайвера.
+- Окно, закрытое в Alt+Tab, больше не оставляет дыру, а неполный последний ряд стоит посередине.
+- «Рисовать на изображении» открывает снимок в новых версиях «Ножниц».
+- Пробел на кнопке больше не печатает заодно пробел в поле поиска.
+- Очищенные уведомления остаются очищенными.
+- Капсула называет только те программы, которые действительно используют микрофон.
+- Лимиты Codex берутся из самой новой сессии того аккаунта, которым вы пользуетесь.
+- События, которые повторяются раз в квартал, раз в две недели или по отдельным датам, показываются в нужные дни.
+- Коды входа, похожие на год, находятся, а номера телефонов за коды не принимаются.
+- Калькулятор читает 5,000 как пять тысяч, а цена больше не принимается за время.
+- Копия больше чем 500 файлов сохраняется целиком.
+- «Запустить от имени администратора» сохраняет то, что ярлык передаёт своей программе.
+- Игры Steam есть в «Пуске» один раз, а не два.
 
-More than fifty people made this version. For the languages, thank you @AlexBrin, @ltwpzhg3794-cmyk, @NikolaJyun, @giorno3247, @nazunamoe,
+Эту версию сделали больше пятидесяти человек. За языки спасибо @AlexBrin, @ltwpzhg3794-cmyk, @NikolaJyun, @giorno3247, @nazunamoe,
 @networkchannel, @pavelsiller, @ardakrt, @aquirozdev, @DeadforKen, @miguepaintball, @VitorAf0nso, @luh3o, @recn1, @23xjzjdfqif123175,
-@Carpethuret and @Taekominami! For everything else, thank you @4i8, @9050nasser, @AakashMutum, @adityasinha-4real, @akashsaladi,
+@Carpethuret и @Taekominami! За всё остальное спасибо @4i8, @9050nasser, @AakashMutum, @adityasinha-4real, @akashsaladi,
 @benoitzelsmann, @BlackSoul1337, @CJKaufman, @cremedebacuri, @Danielxpj, @daviddimi, @demacrook, @DizaDesire, @dxrk666, @fransobral,
 @GOLDSTEALTH, @Hasher95, @Incognito391, @Istiak-ahamed, @lemon079, @lunar-me, @mirpri, @MMETehrani, @Normolo, @p4c1f1cu5, @pyrosensei,
 @RevKM, @rudycelekli, @saltlake002, @ssh-gaurav, @uqruu8, @vijaydotin, @vladimirdeynichenko, @VoolFI71, @webtools-dotcom, @X1nDi, @Xiasts,
-@yrCodem, @yuvrajsarvaiya505-lgtm, @damian5602, @melkor2193 and @brnmadalena, and everyone who wrote down what went wrong!
+@yrCodem, @yuvrajsarvaiya505-lgtm, @damian5602, @melkor2193 и @brnmadalena, а также всем, кто описал, что пошло не так!
 
 ## 0.5.0
 
-### New
+### Новое
 
-- Icons of programs in the background can be pinned to the bar. Choose "Pin icons" in quick settings, or go to Settings → Bar → Tray
-  icons.
-- With a bar on every screen, each can show only the apps that have a window there. It is "Open apps" under Settings → Bar.
-- Panels can float beside the bar, so nothing on it moves when they open. Turn on "Floating panels" under Settings → Bar.
-- The preview of a player has buttons for previous, pause and next, and they reach that player and no other.
-- The volume of each app is one click away: the arrow next to the volume in quick settings.
-- The size of the app icons on the bar can be chosen, from 16 to 32 pixels.
-- A middle click can close an app instead of opening a new window. There is a switch for it under Settings → Bar.
-- The disk island can show how busy the disk is instead of the free space.
-- The accent can be the one of Windows. That also follows programs with moving wallpapers when they set it.
-- The brightness of a screen that shows HDR can be changed.
+- Значки фоновых программ можно закрепить на панели. Выберите «Закрепить значки» в быстрых настройках или откройте Настройки → Панель → Значки
+  трея.
+- Если панель есть на каждом экране, каждая может показывать только приложения, у которых там есть окно. Это «Открытые приложения» в Настройки → Панель.
+- Панели могут открываться отдельно от основной, так что на ней ничего не сдвигается. Включите «Плавающие панели» в Настройки → Панель.
+- В миниатюре проигрывателя есть кнопки «предыдущий», «пауза» и «следующий», и они управляют именно этим проигрывателем и никаким другим.
+- Громкость каждого приложения в одном нажатии: стрелка рядом с громкостью в быстрых настройках.
+- Размер значков приложений на панели можно выбрать, от 16 до 32 пикселей.
+- Средняя кнопка мыши может закрывать приложение вместо открытия нового окна. Переключатель в Настройки → Панель.
+- Островок диска может показывать, насколько занят диск, вместо свободного места.
+- Акцентный цвет может быть таким же, как в Windows. Он следует и за программами с живыми обоями, если те его задают.
+- Можно менять яркость экрана, который показывает HDR.
 
-### Better
+### Лучше
 
-- Search finds files on all disks when Windows is set to index them.
-- New programs show up in Start within seconds, and uninstalled ones leave it.
-- A click on a notification opens what it is about when the program says where that is.
-- The bar steps aside for more games, not only those from Steam.
-- Another tab or another page of the settings changes only what is new, and the rest no longer blinks. Changing a colour or a size no
-  longer takes you back to the top of the page.
-- Icons in the notification area are sharp.
-- A picture of the wallpaper stands in for the glass on Windows 10, and the icons there are no longer empty boxes. Smooth is still made
-  for Windows 11.
+- Поиск находит файлы на всех дисках, если Windows настроена их индексировать.
+- Новые программы появляются в «Пуске» за секунды, а удалённые исчезают из него.
+- Нажатие на уведомление открывает то, о чём оно, если программа говорит, где это.
+- Панель уступает место большему числу игр, не только играм из Steam.
+- Другая вкладка или другая страница настроек меняет только то, что изменилось, остальное больше не мигает. Смена цвета или размера
+  больше не возвращает вас в начало страницы.
+- Значки области уведомлений стали чёткими.
+- В Windows 10 вместо стекла стоит картинка обоев, а значки там больше не пустые квадраты. Но сделан Smooth по-прежнему
+  для Windows 11.
 
-### Fixed
+### Исправлено
 
-- SourceTree and other programs that show their progress on the taskbar no longer crash at their start.
-- Menus of icons in the background stay open, and the bar no longer covers their last entries.
-- Pinned profiles of Chrome and Brave have their own icon, open, and keep their windows to themselves.
-- The bar comes back over maximized windows that draw their own title bar.
-- Programs that dim the screen or draw on it no longer make the bar go away.
-- Alt+Tab goes to the previous window even when the pointer lies over another one.
-- Turning off the bar on other screens no longer crashes Smooth when the settings are open on one of them.
-- A laptop beside a bigger screen has its brightness back, and a screen that cannot be dimmed no longer dims another one.
-- Events made in other time zones show at the right time. Events on weekdays stay away from the weekend, and those that give their length
-  have one.
-- "timer 1.5h" runs for an hour and a half, not for fifteen hours.
-- A screenshot flies into the pill once, not twice.
-- The preview of a colour stays in sight while you pick it.
+- SourceTree и другие программы, которые показывают прогресс на панели задач, больше не падают при запуске.
+- Меню фоновых значков остаются открытыми, и панель больше не закрывает их последние пункты.
+- У закреплённых профилей Chrome и Brave свой значок, они открываются и держат свои окна при себе.
+- Панель возвращается поверх развёрнутых окон, которые сами рисуют свой заголовок.
+- Программы, которые затемняют экран или рисуют на нём, больше не прогоняют панель.
+- Alt+Tab переходит к предыдущему окну, даже если указатель стоит над другим.
+- Отключение панели на других экранах больше не роняет Smooth, когда на одном из них открыты настройки.
+- У ноутбука рядом с большим экраном снова есть яркость, а экран, который нельзя затемнить, больше не затемняет другой.
+- События, созданные в других часовых поясах, показываются в правильное время. События по будням не попадают на выходные, а у тех, где указана
+  длительность, она есть.
+- «timer 1.5h» идёт полтора часа, а не пятнадцать.
+- Снимок экрана влетает в капсулу один раз, а не два.
+- Предпросмотр цвета остаётся на виду, пока вы его выбираете.
 
-Most of this was made by people who joined in since the last version. Thank you @yanexx01, @W4L0KI, @marotherwise, @ardakrt, @till-tus,
+Большую часть этого сделали люди, которые присоединились после прошлой версии. Спасибо @yanexx01, @W4L0KI, @marotherwise, @ardakrt, @till-tus,
 @AetherLapse, @usopp-sama, @VitorAf0nso, @desmonub, @juminai, @MihCWats, @samu-el, @Kukzze, @yrCodem, @uqruu8, @arex6240,
-@Jnyananjan, @dlndaii, @n3vzery, @electr0x0 and everyone who wrote down what went wrong!
+@Jnyananjan, @dlndaii, @n3vzery, @electr0x0 и всем, кто описал, что пошло не так!
 
 ## 0.4.1
 
-### Fixed
+### Исправлено
 
-- Maximized windows end where the bar begins. The space for the bar was not kept before, so it covered their edge.
-- Pinned programs like Steam and Proton VPN have their icon back, and open with a click.
-- Icons of programs in the background stay in the list. Some of them, Proton VPN for one, were gone after a moment.
-- Windows of programs that run as administrator come back when you click them on the bar.
-- Pins keep the order they have on the Windows taskbar, also when some of the programs are open already.
-- Smooth no longer closes right after its start on some versions of Windows when there are a few notifications.
-- The bar no longer waits for the Windows taskbar to answer. That could make it hang, most of all on older versions of Windows 11.
-- Events that repeat every month show all their dates, and "the second Tuesday" or "the last working day" are understood.
+- Развёрнутые окна заканчиваются там, где начинается панель. Раньше место для неё не сохранялось, и она закрывала их край.
+- У закреплённых программ вроде Steam и Proton VPN снова есть значок, и они открываются нажатием.
+- Значки фоновых программ остаются в списке. Некоторые, например Proton VPN, через мгновение пропадали.
+- Окна программ, запущенных от имени администратора, возвращаются, когда вы нажимаете на них на панели.
+- Закреплённые приложения сохраняют порядок, в котором стоят на панели задач Windows, даже если часть программ уже открыта.
+- Smooth больше не закрывается сразу после запуска на некоторых версиях Windows, когда есть несколько уведомлений.
+- Панель больше не ждёт ответа панели задач Windows. Из-за этого она могла зависнуть, чаще всего на старых версиях Windows 11.
+- События, которые повторяются каждый месяц, показывают все свои даты, а «второй вторник» и «последний рабочий день» понимаются.
 
-### Better
+### Лучше
 
-- Win+B goes to the icons of programs in the background. The arrow keys move between them, and Shift+F10 or the menu key opens their
-  menu.
+- Win+B переходит к значкам фоновых программ. Между ними двигают стрелки, а меню открывают Shift+F10 или клавиша
+  меню.
 
-Most of this comes from people who found the cause or sent the fix. Thank you @sakazux, @sh-ayu, @pyrosensei, @pabloescobar-reborn,
-@sivasaiboggu and @MortezaFp!
+Большая часть этого — от людей, которые нашли причину или прислали исправление. Спасибо @sakazux, @sh-ayu, @pyrosensei, @pabloescobar-reborn,
+@sivasaiboggu и @MortezaFp!
 
 ## 0.4.0
 
-### New
+### Новое
 
-- Win+V opens what you copied: texts, links, colours, files, and pictures large enough to see. Type to search, and Enter puts it
-  right where you were typing. What you need often can be kept for good.
-- A screenshot flies into the pill and waits there for a few seconds. Drag it into a chat or a folder, or point at it for a closer
-  look and draw on it. It goes away by itself and stays in the list. If you would rather not see it, there is a switch under
-  *Settings → Notifications*.
-- Everything in the list can be dragged out into any program.
+- Win+V открывает то, что вы скопировали: тексты, ссылки, цвета, файлы и изображения достаточно крупно, чтобы их разглядеть. Печатайте, чтобы найти, и Enter вставит это
+  туда, где вы печатали. То, что нужно часто, можно закрепить навсегда.
+- Снимок экрана влетает в капсулу и ждёт там несколько секунд. Перетащите его в чат или папку либо наведите указатель, чтобы рассмотреть
+  поближе и порисовать на нём. Он уйдёт сам и останется в списке. Если вы не хотите его видеть, есть переключатель в
+  *Настройки → Уведомления*.
+- Всё из списка можно перетащить в любую программу.
 
-### Better
+### Лучше
 
-- The bar no longer comes out over a game or a video in full screen when the pointer gets to the edge of the screen.
+- Панель больше не выходит поверх игры или видео на полный экран, когда указатель доходит до края экрана.
 
 ## 0.3.1
 
-### Better
+### Лучше
 
-- A program started from Start, from search or from the bar has the keyboard at once. Before, you often had to click into it first,
-  most of all with browsers.
+- У программы, запущенной из «Пуска», поиска или с панели, сразу есть клавиатура. Раньше часто приходилось сначала нажать на её окно,
+  особенно с браузерами.
 
 ## 0.3.0
 
-### New
+### Новое
 
-- The menu of an app in Start and in search opens the location of its file, and uninstalls it after a question. Apps from the Store
-  also have a way to their settings there.
-- The menu of an app on the bar opens the location of its file too.
+- Меню приложения в «Пуске» и в поиске открывает расположение его файла и удаляет приложение, спросив об этом. У приложений из Store
+  там же есть путь к их настройкам.
+- Меню приложения на панели тоже открывает расположение его файла.
 
-### Better
+### Лучше
 
-- Menus over a panel are frosted, so that the text under them no longer shines through.
+- Меню поверх панели матовые, поэтому текст под ними больше не просвечивает.
 
 ## 0.2.0
 
-The first version to download, and the first that can replace itself with the next one.
+Первая версия, которую можно скачать, и первая, которая умеет заменить себя следующей.
 
-### New
+### Новое
 
-- Smooth looks for new versions. The pill says when there is one, a click shows what is new, and one more click brings it. If the
-  new version does not start, the old one takes its place again.
-- Windows can be moved by dragging their preview out of the bar, also to another screen.
-- The agents of T3 Code can speak up in the pill when they need an answer. It is off until you switch it on under Notifications.
-- Apps found by searching can be pinned to Start.
+- Smooth ищет новые версии. Когда такая есть, об этом говорит капсула. Нажатие показывает, что нового, ещё одно — ставит её. Если
+  новая версия не запустится, её место снова займёт старая.
+- Окна можно перемещать, вытаскивая их миниатюру из панели, в том числе на другой экран.
+- Агенты T3 Code могут подать голос в капсуле, когда им нужен ответ. Выключено, пока вы не включите это в «Уведомлениях».
+- Приложения, найденные поиском, можно закрепить в «Пуске».
 
-### Better
+### Лучше
 
-- Alt+Tab lays windows out wider than tall, so two or three of them are next to each other.
-- A bar that hides comes back faster, and spreads out from where the pointer is.
-- AI limits take less room: small rings on the bar, everything else after a click.
+- Alt+Tab раскладывает окна в ширину, а не в высоту, поэтому два или три стоят рядом.
+- Скрывающаяся панель возвращается быстрее и раскрывается от того места, где указатель.
+- Лимиты ИИ занимают меньше места: на панели маленькие кольца, всё остальное по нажатию.
