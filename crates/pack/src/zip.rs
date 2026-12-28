@@ -221,7 +221,8 @@ fn one(f: &File, i: &Item, out: &Out, job: &Job, room: &mut Room) -> Result<()> 
         job.add(b.len() as u64)
     };
     room.inflate.reset(false);
-    let mut ended = i.method == STORED;
+    // Some say of an empty file that it is packed, and then there is nothing.
+    let mut ended = i.method == STORED || i.packed == 0 && i.entry.size == 0;
     while left > 0 {
         let n = left.min(CHUNK as u64) as usize;
         read_at(f, at, &mut room.from[..n])?;

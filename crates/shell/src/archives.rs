@@ -35,7 +35,7 @@ pub enum Stage {
     Open(Shelf),
 }
 #[derive(Clone, Debug, PartialEq)]
-enum Then {
+pub enum Then {
     Look,
     /// The entries, or all of them, and where to.
     Unpack(Option<Vec<usize>>, PathBuf),
@@ -157,6 +157,8 @@ pub struct Work {
     pub name: String,
     pub packs: bool,
     pub job: Job,
+    /// The archive, and what to do again once its password is known.
+    pub again: Option<(PathBuf, Then)>,
 }
 impl Work {
     pub fn said(&self) -> &'static str {
@@ -282,9 +284,8 @@ impl App {
         if wanted.is_none() && self.panel() == Some(&What::Archive) {
             self.close(true);
         }
-        let (id, job) = self.work(&at, false);
+        let (id, job) = self.work(&at, Some(Then::Unpack(wanted.clone(), to.clone())));
         let link = self.link.clone();
-        self.then(&at, Then::Unpack(wanted.clone(), to.clone()), password.clone());
         thread("unpack", move || {
             let r = smooth_pack::unpack(&at, password.as_deref(), wanted.as_deref(), &to, &job);
             link.send(Msg::Archive(Done::Unpacked(id, at, r)));
@@ -294,23 +295,16 @@ impl App {
     pub fn peek(&mut self, entry: usize) {
         let Some(a) = &self.st.archive else { return };
         let (at, password, link) = (a.at.clone(), a.password.clone(), self.link.clone());
-        let (id, job) = self.work(&at, false);
-        self.then(&at, Then::Peek(entry), password.clone());
+        let (id, job) = self.work(&at, Some(Then::Peek(entry)));
         thread("peek", move || {
             let r = smooth_pack::unpack(&at, password.as_deref(), Some(&[entry]), &peeks().join(id.to_string()), &job);
             link.send(Msg::Archive(Done::Peeked(id, at, r)));
         });
     }
-    /// Remember what was wanted, should it turn out that a password is needed.
-    fn then(&mut self, at: &Path, then: Then, password: Option<String>) {
-        match &mut self.st.archive {
-            Some(a) if a.at == at => (a.then, a.password) = (then, password),
-            _ => self.st.archive = Some(Archive { password, then, ..Archive::new(at.into()) }),
-        }
-    }
-    fn work(&mut self, at: &Path, packs: bool) -> (u64, Job) {
+    /// `then`: what is being done, unless something is being packed.
+    fn work(&mut self, at: &Path, then: Option<Then>) -> (u64, Job) {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let w = Work { id: NEXT.fetch_add(1, Relaxed), name: shown(at), packs, job: Job::default() };
+        let w = Work { id: NEXT.fetch_add(1, Relaxed), name: shown(at), packs: then.is_none(), job: Job::default(), again: then.map(|t| (at.into(), t)) };
         let r = (w.id, w.job.clone());
         self.st.works.push(w);
         self.after(Tick::Work, 150);
@@ -361,7 +355,7 @@ impl App {
         self.forget_secret();
         let to = smooth_pack::unused(&m.folder(), &format!("{name}.{}", m.format.ending()), true);
         self.close(true);
-        let (id, job) = self.work(&to, true);
+        let (id, job) = self.work(&to, None);
         let link = self.link.clone();
         thread("pack", move || {
             let r = smooth_pack::pack(&m.what, &to, m.format, m.effort, secret.as_deref(), &job);
@@ -376,6 +370,7 @@ impl App {
             Done::Looked(..) => 0,
             Done::Unpacked(id, ..) | Done::Peeked(id, ..) | Done::Packed(id, ..) => *id,
         };
+        let again = self.st.works.iter().find(|w| w.id == id).and_then(|w| w.again.clone());
         self.st.works.retain(|w| w.id != id);
         match d {
             Done::Looked(at, r) => {
@@ -401,11 +396,19 @@ impl App {
             Done::Packed(_, to, Ok(size)) => self.finished(&format!("{}: {}", said("Compressed", "Сжато"), shown(&to)), &crate::ui::bytes(size), &to),
             Done::Unpacked(_, at, Err(e)) | Done::Peeked(_, at, Err(e)) => match e {
                 Wrong::Password { given } => {
-                    if let Some(a) = self.st.archive.as_mut().filter(|a| a.at == at) {
-                        (a.ask, a.password) = (Some(given), None);
-                        self.open(What::Archive, None, None);
-                        self.ask_secret();
+                    let same = self.st.archive.as_ref().is_some_and(|a| a.at == at);
+                    let Some((_, then)) = again.filter(|_| same || self.panel() != Some(&What::Archive)) else {
+                        // Somebody is busy with another one.
+                        return self.say(&shown(&at), &words(&Wrong::Password { given }));
+                    };
+                    if !same {
+                        self.st.archive = Some(Archive::new(at));
                     }
+                    if let Some(a) = &mut self.st.archive {
+                        (a.ask, a.password, a.then) = (Some(given), None, then);
+                    }
+                    self.open(What::Archive, None, None);
+                    self.ask_secret();
                 }
                 Wrong::Stopped => {}
                 e => self.say(&format!("{} {}", said("Could not extract", "Не вышло распаковать"), shown(&at)), &words(&e)),

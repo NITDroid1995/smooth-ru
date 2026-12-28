@@ -71,6 +71,9 @@ strip = true
 opt-level = 3
 [profile.release.package.lzma-rust2]
 opt-level = 3
+# No slower for it, and a third of a megabyte smaller.
+[profile.release.package.rars]
+opt-level = "z"
 
 # Same speed class as release but builds in seconds; used for day-to-day work.
 [profile.fast]

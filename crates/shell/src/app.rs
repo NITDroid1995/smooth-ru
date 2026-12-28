@@ -1960,8 +1960,8 @@ impl App {
         self.set_field(None);
         self.forget_password();
         self.forget_secret();
-        if let Some(at) = self.st.archive.as_ref().filter(|a| !self.st.works.iter().any(|_| a.ask.is_none())).map(|a| a.at.clone()) {
-            self.drop_archive(&at);
+        if p.what == What::Archive {
+            self.st.archive = None;
         }
         self.st.making = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {

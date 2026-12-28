@@ -195,7 +195,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 _ => {}
             }
-            s.show(&st.draft(Field::Archive).to_string());
+            s.show(st.draft(Field::Archive));
             let mut a = Archive::new(std::path::PathBuf::from(format!(r"C:\Users\Ada\Downloads\{}.rar", t("Holiday"))));
             a.stage = Stage::Open(s);
             a.ask = (name == "archive-password").then_some(true);
@@ -215,7 +215,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             let job = smooth_pack::Job::default();
             job.total.store(100, std::sync::atomic::Ordering::Relaxed);
             job.done.store(43, std::sync::atomic::Ordering::Relaxed);
-            st.works = vec![crate::archives::Work { id: 1, name: format!("{}.rar", t("Holiday")), packs: false, job }];
+            st.works = vec![crate::archives::Work { id: 1, name: format!("{}.rar", t("Holiday")), packs: false, job, again: None }];
             (st.track, st.code, st.agents) = (None, None, None);
             What::Island(Island::Pill)
         }

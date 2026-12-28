@@ -21,7 +21,11 @@ fn wrong(e: Error, given: bool) -> Wrong {
         e => Wrong::Damaged(e.to_string()),
     }
 }
-/// Packed in a way we leave to the library of Windows.
+/// Whether anything in it is packed in a way we leave to the library of Windows: bzip2, Deflate, Zstandard and the like, or PPMd.
+/// Told before anything is written, because one archive can have several.
+fn rare_inside(a: &Archive) -> bool {
+    a.blocks.iter().flat_map(|b| &b.coders).any(|c| matches!(c.encoder_method_id(), [4, ..] | [3, 4, 1]))
+}
 fn rare(e: &Error) -> bool {
     matches!(e, Error::UnsupportedCompressionMethod(_) | Error::Unsupported(_) | Error::ExternalUnsupported)
 }
@@ -69,6 +73,9 @@ fn back(e: Error, given: bool) -> Wrong {
 
 pub fn unpack(at: &Path, password: Option<&str>, entries: &[Entry], wanted: &[bool], out: &Arc<Out>, job: &Job) -> Result<()> {
     let a = Archive::open_with_password(at, &secret(password)).map_err(|e| wrong(e, password.is_some()))?;
+    if rare_inside(&a) {
+        return crate::library::unpack(at, password, &entries.iter().zip(wanted.iter().copied()).collect::<Vec<_>>(), out, job);
+    }
     // They come in the order of their blocks, and the empty ones last; so each has to say which one it is.
     let mut turn: Vec<usize> = vec![];
     for b in 0..a.blocks.len() {
@@ -116,10 +123,9 @@ pub fn unpack(at: &Path, password: Option<&str>, entries: &[Entry], wanted: &[bo
             take().map_err(carry)?;
             Ok(n <= last)
         });
-        r.map_err(|e| if rare(&e) { Wrong::Unknown } else { back(e, password.is_some()) })
+        r.map_err(|e| back(e, password.is_some()))
     });
     match done {
-        Err(Wrong::Unknown) => crate::library::unpack(at, password, &entries.iter().zip(wanted.iter().copied()).collect::<Vec<_>>(), out, job),
         // The check at the end of a file is all that tells a wrong password from a broken file.
         Err(Wrong::Damaged(_)) if locked => Err(Wrong::Password { given: true }),
         r => r,
