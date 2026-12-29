@@ -110,7 +110,12 @@ fn inside(outer: Rect, picture: (f32, f32)) -> Rect {
     }
 }
 
-/// An invisible window over the place where it happens.
+/// When a window comes back, Windows shows it as its little title for a moment, and browsers are black until they have
+/// painted. The live picture shows all of that too. So a still one covers it for so long, and then thins out.
+const COVERED: Duration = Duration::from_millis(130);
+const THINS: Duration = Duration::from_millis(90);
+
+/// A window of ours that goes with its owner: the invisible one over the place where it happens, or the still picture.
 struct Stage(isize);
 impl Drop for Stage {
     fn drop(&mut self) {
@@ -124,8 +129,10 @@ enum Step {
     Ready(Instant),
     Away,
     Back,
-    /// The window itself has been told to come back, and the picture stays until it is there.
+    /// The window itself has been told to come back, and a still picture lies over it until it is there.
     Landing(Instant),
+    /// It is there since then.
+    Settling(Instant),
 }
 
 struct Play {
@@ -133,6 +140,9 @@ struct Play {
     // Before the stage: it takes its pictures off it.
     genie: Genie,
     _stage: Stage,
+    still: Option<Stage>,
+    /// The corner of the stage on the desktop.
+    corner: (f32, f32),
     window: Rect,
     icon: Rect,
     /// 0 is the window, 1 the icon.
@@ -166,8 +176,19 @@ impl Play {
         let here = |r: Rect| r.offset(-all.x, -all.y);
         let now = Instant::now();
         let step = if back { Step::Back } else { Step::Ready(now + Duration::from_secs(4)) };
-        let p = Play { h, genie, _stage: stage, window: here(window), icon: mouth(here(icon)), t: back as u8 as f32, step, last: now };
+        let p = Play { h, genie, _stage: stage, still: None, corner: (all.x, all.y), window: here(window), icon: mouth(here(icon)), t: back as u8 as f32, step, last: now };
         p.genie.at(p.window, p.icon, p.t).then_some(p)
+    }
+    /// Put a still picture over the window, just as it is on the screen now.
+    fn hold(&mut self) {
+        self.genie.at(self.window, self.icon, 0.0);
+        let r = self.window.offset(self.corner.0, self.corner.1);
+        unsafe {
+            // What was drawn last is surely on the screen after the second one.
+            let _ = DwmFlush().and_then(|_| DwmFlush());
+            self.still = win::still(r.x as i32, r.y as i32, r.w as i32, r.h as i32).map(Stage);
+            let _ = DwmFlush();
+        }
     }
     /// One picture further. `false` when it is over.
     fn go(&mut self, now: Instant) -> bool {
@@ -188,16 +209,33 @@ impl Play {
             Step::Back => {
                 self.t = (self.t - by).max(0.0);
                 if self.t <= 0.0 {
+                    self.hold();
                     wins::activate(self.h);
                     self.step = Step::Landing(now + Duration::from_millis(700));
                 }
             }
             Step::Landing(until) => {
+                // One that is always on top comes back above everything.
+                if let Some(s) = &self.still {
+                    win::under_bar(s.0);
+                }
                 if !iconic {
-                    // It is open, but may not have been on the screen yet.
-                    self.step = Step::Ready(now + Duration::from_millis(50));
+                    self.step = Step::Settling(now);
                 } else if now >= until {
                     return false;
+                }
+            }
+            Step::Settling(since) => {
+                let gone = now - since;
+                if gone >= COVERED + THINS {
+                    return false;
+                }
+                if let Some(s) = &self.still {
+                    // The live picture is not needed any more.
+                    self.t = 1.0;
+                    if gone > COVERED {
+                        win::thin(s.0, 1.0 - (gone - COVERED).as_secs_f32() / THINS.as_secs_f32());
+                    }
                 }
             }
         }
@@ -212,6 +250,10 @@ impl Drop for Play {
 }
 
 fn hear(all: &mut Vec<Play>, what: u32, h: isize) {
+    // One that is as good as back starts from the beginning.
+    if what != MINIMISED && what != LET_GO {
+        all.retain(|p| p.h != h || !matches!(p.step, Step::Settling(_)));
+    }
     let at = all.iter().position(|p| p.h == h);
     match (what, at) {
         (PRESSED, None) => all.extend(Play::new(h, false)),
@@ -235,6 +277,7 @@ fn hear(all: &mut Vec<Play>, what: u32, h: isize) {
         // Changed their mind while it was on its way.
         (AWAY, Some(i)) => {
             all[i].step = Step::Away;
+            all[i].still = None;
             wins::minimize(h);
         }
         (BACK, Some(i)) => all[i].step = Step::Back,
@@ -415,6 +458,24 @@ mod tests {
             tell(LET_GO, h);
             wait(500);
             assert!(!iconic() && stages() == 0, "nothing happened");
+        }
+    }
+    /// Minimises the window named in `SMOOTH_WINDOW` and brings it back, three times, for somebody who watches the screen.
+    #[test]
+    #[ignore]
+    fn there_and_back() {
+        unsafe {
+            let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let h = id(FindWindowW(None, &HSTRING::from(std::env::var("SMOOTH_WINDOW").unwrap())).unwrap());
+            icons(&[(h, [900, 1390, 944, 1434])]);
+            set(Duration::from_millis(380));
+            std::thread::sleep(Duration::from_millis(300));
+            for _ in 0..3 {
+                minimize(h);
+                std::thread::sleep(Duration::from_millis(900));
+                activate(h);
+                std::thread::sleep(Duration::from_millis(1300));
+            }
         }
     }
 }

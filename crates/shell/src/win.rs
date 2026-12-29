@@ -406,17 +406,64 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
 }
 /// A window that covers a place, shows only what is composed on it and lets everything through. It lies under the bar.
 pub fn stage(x: i32, y: i32, w: i32, h: i32) -> Option<isize> {
+    let s = above_all(WS_EX_NOREDIRECTIONBITMAP, x, y, w, h)?;
     unsafe {
-        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let _ = SetLayeredWindowAttributes(hwnd(s), COLORREF(0), 255, LWA_ALPHA);
+        let _ = ShowWindow(hwnd(s), SW_SHOWNOACTIVATE);
+    }
+    Some(s)
+}
+/// What is on the screen there right now, held still in a window of its own.
+pub fn still(x: i32, y: i32, w: i32, h: i32) -> Option<isize> {
+    let s = above_all(WINDOW_EX_STYLE(0), x, y, w, h)?;
+    let done = unsafe {
+        let screen = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen));
+        let b = CreateCompatibleBitmap(screen, w, h);
+        let old = SelectObject(dc, b.into());
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, ..Default::default() };
+        let done = BitBlt(dc, 0, 0, w, h, Some(screen), x, y, SRCCOPY).is_ok()
+            && UpdateLayeredWindow(hwnd(s), None, None, Some(&SIZE { cx: w, cy: h }), Some(dc), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA).is_ok();
+        SelectObject(dc, old);
+        let _ = DeleteObject(b.into());
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen);
+        done
+    };
+    if !done {
+        destroy(s);
+        return None;
+    }
+    unsafe {
+        let _ = ShowWindow(hwnd(s), SW_SHOWNOACTIVATE);
+    }
+    Some(s)
+}
+/// Make such a picture thinner: 1 is all of it.
+pub fn thin(s: isize, k: f32) {
+    let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: (k.clamp(0.0, 1.0) * 255.0) as u8, ..Default::default() };
+    unsafe {
+        let _ = UpdateLayeredWindow(hwnd(s), None, None, None, None, None, COLORREF(0), Some(&blend), ULW_ALPHA);
+    }
+}
+/// Above every window, but under the bar; nothing on it can be clicked. Not shown yet.
+fn above_all(more: WINDOW_EX_STYLE, x: i32, y: i32, w: i32, h: i32) -> Option<isize> {
+    unsafe {
+        let ex = more | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
         let s = CreateWindowExW(ex, w!("STATIC"), w!(""), WS_POPUP, x, y, w, h, None, None, None, None).ok()?;
-        let _ = SetLayeredWindowAttributes(s, COLORREF(0), 255, LWA_ALPHA);
         let _ = SetPropW(s, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        under_bar(id(s));
+        Some(id(s))
+    }
+}
+/// Above every other window, also those that are always on top.
+pub fn under_bar(s: isize) {
+    unsafe {
         let mut bar = None;
         while let Ok(b) = FindWindowExW(None, bar, CLASS, None) {
             bar = Some(b);
         }
-        let _ = SetWindowPos(s, bar, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        Some(id(s))
+        let _ = SetWindowPos(hwnd(s), Some(bar.unwrap_or(HWND_TOPMOST)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 }
 /// Move and resize a window without activating or redrawing it.
