@@ -63,9 +63,19 @@ pub fn look(link: &Link) {
         };
         link.send(Msg::Release(match text {
             Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
-            Err(_) => Answer::Silence,
+            // Most likely others at the same address have asked too often.
+            Err(_) => from_pages().map_or(Answer::Silence, Answer::Newest),
         }));
     });
+}
+
+/// The same from the pages for people, which answer everybody.
+fn from_pages() -> Option<Release> {
+    let v = release::version_of(&web::landing(&release::newest_page()).ok()?.0)?;
+    let [program, sums, changelog] = release::files(v);
+    let size = web::landing(&program).ok()?.1?;
+    // What is new is nice to know, but no reason to do without it.
+    release::from_pages(v, size, &web::get(&sums).ok()?, &web::get(&changelog).unwrap_or_default())
 }
 
 /// Fetch it and put it in place. When that has worked, this program only has to end.
@@ -280,6 +290,15 @@ mod tests {
         clean_beside(&to);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    #[ignore = "asks a server"]
+    fn both_ways_find_the_same() {
+        let a = release::read(&web::get(&format!("https://api.github.com/repos/{REPO}/releases/latest")).unwrap()).unwrap();
+        let b = from_pages().unwrap();
+        println!("{b:?}");
+        assert_eq!(b, Release { api: String::new(), ..a });
+        assert_eq!(sha256(&web::fetch(&b.url, LARGEST as usize, |_| {}).unwrap()), b.sum);
     }
     /// Something that is not the program must leave the running one alone.
     #[test]
