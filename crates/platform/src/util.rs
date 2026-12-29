@@ -473,21 +473,16 @@ mod tests {
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
     #[test]
     fn a_command_is_split_after_the_program() {
-        assert_eq!(command(r#""C:\a b\F.exe" "%1""#), (r"C:\a b\F.exe".into(), r#""%1""#.into()));
-        assert_eq!(command(r"C:\F.exe"), (r"C:\F.exe".into(), String::new()));
-        assert_eq!(command(r"C:\F.exe /n"), (r"C:\F.exe".into(), "/n".into()));
-        assert_eq!(command(""), Default::default());
+        assert_eq!(super::command(r#""C:\a b\F.exe" "%1""#), (r"C:\a b\F.exe".into(), r#""%1""#.into()));
+        assert_eq!(super::command(r"C:\F.exe"), (r"C:\F.exe".into(), String::new()));
+        assert_eq!(super::command(r"C:\F.exe /n"), (r"C:\F.exe".into(), "/n".into()));
+        assert_eq!(super::command(""), Default::default());
     }
     #[test]
     fn there_is_always_a_file_manager() {
-        let (exe, _) = file_manager();
+        let (exe, _) = super::file_manager();
         println!("Win+E: {exe}");
         assert!(exe == "explorer.exe" || std::path::Path::new(&exe).is_file());
     }
