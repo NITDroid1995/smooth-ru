@@ -52,6 +52,8 @@ choice!(
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
+// How windows are minimised: as Windows does it, or poured into their icons.
+choice!(Minimise { Windows, Mac });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
@@ -184,6 +186,7 @@ pub struct Look {
     pub mac_windows: bool,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    pub minimise: Minimise,
     pub marquee: bool,
     pub album_colour: bool,
 }
@@ -350,6 +353,7 @@ impl Default for Look {
             mac_windows: false,
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            minimise: Minimise::Mac,
             marquee: true,
             album_colour: true,
         }

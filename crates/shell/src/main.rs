@@ -16,6 +16,7 @@ mod layout;
 mod mac;
 mod overlay;
 mod pick;
+mod pour;
 mod render;
 mod search;
 mod state;

@@ -404,6 +404,21 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         Ok((id(show), id(input)))
     }
 }
+/// A window that covers a place, shows only what is composed on it and lets everything through. It lies under the bar.
+pub fn stage(x: i32, y: i32, w: i32, h: i32) -> Option<isize> {
+    unsafe {
+        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let s = CreateWindowExW(ex, w!("STATIC"), w!(""), WS_POPUP, x, y, w, h, None, None, None, None).ok()?;
+        let _ = SetLayeredWindowAttributes(s, COLORREF(0), 255, LWA_ALPHA);
+        let _ = SetPropW(s, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        let mut bar = None;
+        while let Ok(b) = FindWindowExW(None, bar, CLASS, None) {
+            bar = Some(b);
+        }
+        let _ = SetWindowPos(s, bar, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        Some(id(s))
+    }
+}
 /// Move and resize a window without activating or redrawing it.
 pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) {
     unsafe {

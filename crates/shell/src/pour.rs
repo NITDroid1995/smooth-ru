@@ -1,0 +1,379 @@
+//! Windows of other programs are poured into their icons when they are minimised, and out of them when they come back.
+//!
+//! Windows has a movement of its own for that. It can be switched off for a window, but only before it begins, so this
+//! happens at the last moment: when the button to minimise is pressed (it acts when it is let go), or when Smooth itself
+//! is about to minimise a window. Whatever goes another way moves as it always has.
+use crate::win;
+use smooth_compose::genie::{mouth, Genie};
+use smooth_core::{rect, Rect};
+use smooth_platform::util::{hwnd, id};
+use smooth_platform::wins;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+/// The thread that does it, once it is there.
+static THREAD: AtomicU32 = AtomicU32::new(0);
+/// How long one takes in milliseconds; 0 when it is switched off.
+static TIME: AtomicU32 = AtomicU32::new(0);
+/// The windows with their icons, in pixels of the desktop: left, top, right, bottom.
+static ICONS: Mutex<Vec<(isize, [i16; 4])>> = Mutex::new(Vec::new());
+
+const PRESSED: u32 = WM_APP + 1;
+const LET_GO: u32 = WM_APP + 2;
+const MINIMISED: u32 = WM_APP + 3;
+const AWAY: u32 = WM_APP + 4;
+const BACK: u32 = WM_APP + 5;
+
+pub fn icons(all: &[(isize, [i16; 4])]) {
+    if let Ok(mut i) = ICONS.lock() {
+        i.clear();
+        i.extend_from_slice(all);
+    }
+}
+/// No time at all switches it off.
+pub fn set(time: Duration) {
+    TIME.store(time.as_millis() as u32, Relaxed);
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if !time.is_zero() {
+        ONCE.call_once(|| smooth_platform::util::thread("pour", run));
+    }
+}
+fn tell(what: u32, h: isize) -> bool {
+    let t = THREAD.load(Relaxed);
+    t != 0 && TIME.load(Relaxed) != 0 && unsafe { PostThreadMessageW(t, what, WPARAM(0), LPARAM(h)) }.is_ok()
+}
+fn icon(h: isize) -> Option<Rect> {
+    let [l, t, r, b] = ICONS.lock().ok()?.iter().find(|i| i.0 == h)?.1.map(f32::from);
+    (r > l && b > t).then(|| rect(l, t, r - l, b - t))
+}
+pub fn minimize(h: isize) {
+    if icon(h).is_none() || !tell(AWAY, h) {
+        wins::minimize(h);
+    }
+}
+/// Bring a window to the front, out of its icon if it is there.
+pub fn activate(h: isize) {
+    let minimised = unsafe { IsIconic(hwnd(h)).as_bool() };
+    if !minimised || icon(h).is_none() || !tell(BACK, h) {
+        wins::activate(h);
+    }
+}
+
+/// Windows' own movement of this window. `false` when it is not ours to decide.
+fn moves(h: isize, on: bool) -> bool {
+    let off = BOOL::from(!on);
+    unsafe { DwmSetWindowAttribute(hwnd(h), DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, 4).is_ok() }
+}
+fn of(r: RECT) -> Rect {
+    rect(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32)
+}
+fn monitor(h: isize) -> Option<(Rect, Rect)> {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd(h), MONITOR_DEFAULTTONEAREST), &mut i) }.as_bool().then(|| (of(i.rcMonitor), of(i.rcWork)))
+}
+/// What is seen of a window that is open.
+fn seen(h: isize) -> Option<Rect> {
+    let mut r = RECT::default();
+    unsafe { DwmGetWindowAttribute(hwnd(h), DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32) }.ok()?;
+    let r = of(r);
+    // A game or a film in full screen changes how the screen is used when it goes; better leave it alone. A maximised
+    // window may be as large: with our bar, nothing of the screen has to be kept free.
+    let full = monitor(h)?.0 == r && !unsafe { IsZoomed(hwnd(h)).as_bool() };
+    (r.w > 1.0 && r.h > 1.0 && !full).then_some(r)
+}
+/// What will be seen of a minimised one when it is back, if its picture is that large.
+fn will_be_seen(h: isize, picture: (f32, f32)) -> Option<Rect> {
+    let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    unsafe { GetWindowPlacement(hwnd(h), &mut p) }.ok()?;
+    let (whole, work) = monitor(h)?;
+    if p.flags.contains(WPF_RESTORETOMAXIMIZED) {
+        return Some(work);
+    }
+    // Counted from the corner of the part that the taskbar leaves.
+    Some(inside(of(p.rcNormalPosition).offset(work.x - whole.x, work.y - whole.y), picture))
+}
+/// A window has edges to grab that cannot be seen: on both sides and below. Its picture is without them.
+fn inside(outer: Rect, picture: (f32, f32)) -> Rect {
+    let (dx, dy) = ((outer.w - picture.0) / 2.0, outer.h - picture.1);
+    if (0.0..=24.0).contains(&dx) && (0.0..=24.0).contains(&dy) {
+        rect(outer.x + dx.round(), outer.y, picture.0, picture.1)
+    } else {
+        outer
+    }
+}
+
+/// An invisible window over the place where it happens.
+struct Stage(isize);
+impl Drop for Stage {
+    fn drop(&mut self) {
+        win::destroy(self.0);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    /// The button is down. The picture lies on the window, exactly where it is, until it is let go or this moment comes.
+    Ready(Instant),
+    Away,
+    Back,
+    /// The window itself has been told to come back, and the picture stays until it is there.
+    Landing(Instant),
+}
+
+struct Play {
+    h: isize,
+    // Before the stage: it takes its pictures off it.
+    genie: Genie,
+    _stage: Stage,
+    window: Rect,
+    icon: Rect,
+    /// 0 is the window, 1 the icon.
+    t: f32,
+    step: Step,
+    last: Instant,
+}
+
+impl Play {
+    fn new(h: isize, back: bool) -> Option<Play> {
+        let icon = icon(h)?;
+        let open = if back { None } else { Some(seen(h)?) };
+        let (m, _) = monitor(h)?;
+        // All of the screen, and the icon when that is on another one.
+        let (l, t) = (m.x.min(icon.x), m.y.min(icon.y));
+        let all = rect(l, t, m.right().max(icon.right()) - l, m.bottom().max(icon.bottom()) - t);
+        let stage = Stage(win::stage(all.x as i32, all.y as i32, all.w as i32, all.h as i32)?);
+        let genie = Genie::new(stage.0, h)?;
+        let size = genie.size();
+        // What Windows keeps of some minimised windows is only their little title.
+        if back && (size.0 < 100.0 || size.1 < 60.0) {
+            return None;
+        }
+        let window = match open {
+            Some(r) => r,
+            None => will_be_seen(h, size)?,
+        };
+        if !moves(h, false) {
+            return None;
+        }
+        let here = |r: Rect| r.offset(-all.x, -all.y);
+        let now = Instant::now();
+        let step = if back { Step::Back } else { Step::Ready(now + Duration::from_secs(4)) };
+        let p = Play { h, genie, _stage: stage, window: here(window), icon: mouth(here(icon)), t: back as u8 as f32, step, last: now };
+        p.genie.at(p.window, p.icon, p.t).then_some(p)
+    }
+    /// One picture further. `false` when it is over.
+    fn go(&mut self, now: Instant) -> bool {
+        let time = TIME.load(Relaxed).max(1) as f32 / 1000.0;
+        // A hiccup of the computer must not make it jump.
+        let by = (now - self.last).as_secs_f32().min(0.034) / time;
+        self.last = now;
+        let iconic = unsafe { IsIconic(hwnd(self.h)).as_bool() };
+        match self.step {
+            _ if !wins::exists(self.h) => return false,
+            Step::Ready(until) => return now < until,
+            Step::Away => {
+                self.t = (self.t + by).min(1.0);
+                if self.t >= 1.0 {
+                    return false;
+                }
+            }
+            Step::Back => {
+                self.t = (self.t - by).max(0.0);
+                if self.t <= 0.0 {
+                    wins::activate(self.h);
+                    self.step = Step::Landing(now + Duration::from_millis(700));
+                }
+            }
+            Step::Landing(until) => {
+                if !iconic {
+                    // It is open, but may not have been on the screen yet.
+                    self.step = Step::Ready(now + Duration::from_millis(50));
+                } else if now >= until {
+                    return false;
+                }
+            }
+        }
+        self.genie.at(self.window, self.icon, self.t)
+    }
+}
+impl Drop for Play {
+    fn drop(&mut self) {
+        // From here on it moves as it always has: when it is closed, or brought back by somebody else.
+        moves(self.h, true);
+    }
+}
+
+fn hear(all: &mut Vec<Play>, what: u32, h: isize) {
+    let at = all.iter().position(|p| p.h == h);
+    match (what, at) {
+        (PRESSED, None) => all.extend(Play::new(h, false)),
+        (LET_GO, Some(i)) if matches!(all[i].step, Step::Ready(_)) => {
+            // The window acts on it at once, if it does at all.
+            all[i].step = Step::Ready(Instant::now() + Duration::from_millis(250));
+        }
+        (MINIMISED, Some(i)) if matches!(all[i].step, Step::Ready(_)) => {
+            all[i].last = Instant::now();
+            all[i].step = Step::Away;
+        }
+        (AWAY, None) => {
+            if let Some(mut p) = Play::new(h, false) {
+                // The picture has to be there before the window goes.
+                let _ = unsafe { DwmFlush() };
+                (p.step, p.last) = (Step::Away, Instant::now());
+                all.push(p);
+            }
+            wins::minimize(h);
+        }
+        // Changed their mind while it was on its way.
+        (AWAY, Some(i)) => {
+            all[i].step = Step::Away;
+            wins::minimize(h);
+        }
+        (BACK, Some(i)) => all[i].step = Step::Back,
+        (BACK, None) => match Play::new(h, true) {
+            Some(p) => all.push(p),
+            None => wins::activate(h),
+        },
+        _ => {}
+    }
+}
+
+/// The button to minimise is under the pointer.
+fn on_button(root: HWND) -> bool {
+    let mut p = POINT::default();
+    let mut hit = 0;
+    unsafe {
+        if GetCursorPos(&mut p).is_err() {
+            return false;
+        }
+        let at = LPARAM(((p.y as u16 as u32) << 16 | p.x as u16 as u32) as i32 as isize);
+        SendMessageTimeoutW(root, WM_NCHITTEST, WPARAM(0), at, SMTO_ABORTIFHUNG | SMTO_BLOCK, 40, Some(&mut hit)).0 != 0 && hit == HTMINBUTTON as usize
+    }
+}
+unsafe extern "system" fn heard(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+    if h.is_invalid() || ev == EVENT_SYSTEM_MINIMIZESTART && (obj != OBJID_WINDOW.0 || child != 0) || TIME.load(Relaxed) == 0 {
+        return;
+    }
+    let root = unsafe { GetAncestor(h, GA_ROOT) };
+    match ev {
+        EVENT_SYSTEM_CAPTURESTART if icon(id(root)).is_some() && on_button(root) => tell(PRESSED, id(root)),
+        EVENT_SYSTEM_CAPTUREEND => tell(LET_GO, id(root)),
+        EVENT_SYSTEM_MINIMIZESTART => tell(MINIMISED, id(h)),
+        _ => false,
+    };
+}
+
+fn run() {
+    unsafe {
+        for (a, b) in [(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTUREEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART)] {
+            SetWinEventHook(a, b, None, Some(heard), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        }
+        let mut all: Vec<Play> = vec![];
+        let mut m = MSG::default();
+        // Makes the queue, so nothing sent from now on gets lost.
+        let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);
+        THREAD.store(GetCurrentThreadId(), Relaxed);
+        loop {
+            // With nothing to show it sleeps.
+            if all.is_empty() && !GetMessageW(&mut m, None, 0, 0).as_bool() {
+                return;
+            }
+            let mut got = all.is_empty() || PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool();
+            while got {
+                if m.hwnd.is_invalid() && (PRESSED..=BACK).contains(&m.message) {
+                    hear(&mut all, m.message, m.lParam.0);
+                } else {
+                    DispatchMessageW(&m);
+                }
+                got = PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool();
+            }
+            let now = Instant::now();
+            all.retain_mut(|p| p.go(now));
+            if !all.is_empty() && DwmFlush().is_err() {
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_edges_nobody_sees_are_left_out() {
+        let outer = rect(100.0, 50.0, 716.0, 489.0);
+        assert_eq!(inside(outer, (702.0, 482.0)), rect(107.0, 50.0, 702.0, 482.0));
+        assert_eq!(inside(outer, (716.0, 489.0)), outer);
+        assert_eq!(inside(outer, (300.0, 200.0)), outer, "a picture of another size says nothing about edges");
+    }
+    /// Needs a window called `genie-test`: `cargo test -p smooth-shell pours -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn pours_a_real_window() {
+        let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+        unsafe {
+            let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let w = FindWindowW(None, w!("genie-test")).unwrap();
+            let h = id(w);
+            icons(&[(h, [900, 1000, 944, 1044])]);
+            set(Duration::from_millis(380));
+            wait(200);
+            let iconic = || IsIconic(w).as_bool();
+            let stages = || {
+                let (mut n, mut at) = (0, None);
+                while let Ok(s) = FindWindowExW(None, at, w!("STATIC"), None) {
+                    n += (wins::pid(s) == std::process::id() && IsWindowVisible(s).as_bool()) as u32;
+                    at = Some(s);
+                }
+                n
+            };
+            for maximised in [false, true] {
+                if maximised {
+                    let _ = ShowWindowAsync(w, SW_MAXIMIZE);
+                    wait(500);
+                }
+                let was = seen(h).unwrap();
+                minimize(h);
+                wait(150);
+                assert!(iconic() && stages() == 1, "on its way");
+                wait(600);
+                assert!(iconic() && stages() == 0, "in the icon");
+                let p = Play::new(h, true).expect("a minimised window has a picture");
+                println!("picture {:?}, will be at {:?}, was at {was:?}", p.genie.size(), will_be_seen(h, p.genie.size()));
+                drop(p);
+                activate(h);
+                wait(200);
+                assert!(iconic() && stages() == 1, "coming back");
+                wait(700);
+                assert!(!iconic() && stages() == 0, "back");
+                assert_eq!(seen(h).unwrap(), was);
+            }
+            // The button: pressed, let go, and the window goes.
+            tell(PRESSED, h);
+            wait(200);
+            assert!(!iconic() && stages() == 1, "ready");
+            tell(LET_GO, h);
+            wins::minimize(h);
+            wait(200);
+            assert!(iconic() && stages() == 1, "poured");
+            // Another mind, half way.
+            activate(h);
+            wait(900);
+            assert!(!iconic() && stages() == 0, "turned round");
+            // Pressed, but let go somewhere else.
+            tell(PRESSED, h);
+            wait(100);
+            tell(LET_GO, h);
+            wait(500);
+            assert!(!iconic() && stages() == 0, "nothing happened");
+        }
+    }
+}

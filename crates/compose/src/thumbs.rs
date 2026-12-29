@@ -12,21 +12,21 @@ type Shared = unsafe extern "system" fn(HWND, HWND, u32, *const DWM_THUMBNAIL_PR
 
 /// Not in the documentation, but what the system's own window switcher is made of. Without it
 /// the pictures still work, only their corners are square.
-fn shared() -> Option<Shared> {
+pub(crate) fn shared() -> Option<Shared> {
     unsafe {
         let f = GetProcAddress(GetModuleHandleW(w!("dwmapi.dll")).ok()?, PCSTR(147 as _))?;
         Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, Shared>(f))
     }
 }
 
-struct Tree {
-    dev: IDCompositionDesktopDevice,
-    host: IDCompositionVisual2,
+pub(crate) struct Tree {
+    pub(crate) dev: IDCompositionDesktopDevice,
+    pub(crate) host: IDCompositionVisual2,
     _target: IDCompositionTarget,
 }
 
 impl Tree {
-    fn new(win: HWND) -> Option<Tree> {
+    pub(crate) fn new(win: HWND) -> Option<Tree> {
         unsafe {
             (|| -> Result<Tree> {
                 let dev: IDCompositionDesktopDevice = DCompositionCreateDevice2(None)?;
