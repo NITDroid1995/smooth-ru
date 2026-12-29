@@ -246,17 +246,46 @@ fn hear(all: &mut Vec<Play>, what: u32, h: isize) {
     }
 }
 
+/// What a window says about its title: what is at the pointer, and where its buttons to minimise and to maximise are.
+struct Title {
+    window: Rect,
+    scale: f32,
+    hit: u32,
+    min: Rect,
+    max: Rect,
+}
+impl Title {
+    fn ask(root: HWND, p: POINT) -> Option<Title> {
+        let ask = |m: u32, l: LPARAM| {
+            let mut a = 0;
+            (unsafe { SendMessageTimeoutW(root, m, WPARAM(0), l, SMTO_ABORTIFHUNG | SMTO_BLOCK, 40, Some(&mut a)) }.0 != 0).then_some(a)
+        };
+        let at = LPARAM(((p.y as u16 as u32) << 16 | p.x as u16 as u32) as i32 as isize);
+        let hit = ask(WM_NCHITTEST, at)? as u32;
+        let mut t = TITLEBARINFOEX { cbSize: size_of::<TITLEBARINFOEX>() as u32, ..Default::default() };
+        ask(WM_GETTITLEBARINFOEX, LPARAM(&mut t as *mut _ as isize));
+        let scale = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(root) }.max(96) as f32 / 96.0;
+        Some(Title { window: seen(id(root))?, scale, hit, min: of(t.rgrect[2]), max: of(t.rgrect[3]) })
+    }
+    /// Windows 11 draws the buttons wider than `WM_NCHITTEST` believes: it calls the one to minimise a piece of the title,
+    /// and the one beside it the button to minimise.
+    fn minimises(&self, x: f32, y: f32) -> bool {
+        let far = (self.window.right() - x) / self.scale;
+        match self.hit {
+            _ if self.max.contains(x, y) => false,
+            HTMINBUTTON => true,
+            HTCAPTION => self.min.contains(x, y),
+            // Draws its title itself and does not tell. Where everybody has the button it most likely is one. If not, a
+            // window moves without Windows' own movement for once.
+            HTCLIENT => (0.0..44.0 * self.scale).contains(&(y - self.window.y)) && (76.0..150.0).contains(&far),
+            _ => false,
+        }
+    }
+}
 /// The button to minimise is under the pointer.
 fn on_button(root: HWND) -> bool {
     let mut p = POINT::default();
-    let mut hit = 0;
-    unsafe {
-        if GetCursorPos(&mut p).is_err() {
-            return false;
-        }
-        let at = LPARAM(((p.y as u16 as u32) << 16 | p.x as u16 as u32) as i32 as isize);
-        SendMessageTimeoutW(root, WM_NCHITTEST, WPARAM(0), at, SMTO_ABORTIFHUNG | SMTO_BLOCK, 40, Some(&mut hit)).0 != 0 && hit == HTMINBUTTON as usize
-    }
+    unsafe { GetCursorPos(&mut p) }.is_ok() && Title::ask(root, p).is_some_and(|t| t.minimises(p.x as f32, p.y as f32))
 }
 unsafe extern "system" fn heard(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if h.is_invalid() || ev == EVENT_SYSTEM_MINIMIZESTART && (obj != OBJID_WINDOW.0 || child != 0) || TIME.load(Relaxed) == 0 {
@@ -313,6 +342,18 @@ mod tests {
         assert_eq!(inside(outer, (702.0, 482.0)), rect(107.0, 50.0, 702.0, 482.0));
         assert_eq!(inside(outer, (716.0, 489.0)), outer);
         assert_eq!(inside(outer, (300.0, 200.0)), outer, "a picture of another size says nothing about edges");
+    }
+    #[test]
+    fn finds_the_button_to_minimise() {
+        let window = rect(300.0, 200.0, 709.0, 482.0);
+        let (min, max) = (rect(862.0, 201.0, 47.0, 29.0), rect(909.0, 201.0, 46.0, 29.0));
+        let at = |hit, x: f32| Title { window, scale: 1.0, hit, min, max }.minimises(x, 215.0);
+        assert!(at(HTCAPTION, 885.0), "what Windows 11 says about its own button");
+        assert!(!at(HTMINBUTTON, 930.0), "and about the one beside it");
+        assert!(!at(HTCAPTION, 600.0), "to drag the window");
+        let own = |hit, x: f32| Title { window, scale: 1.0, hit, min: Rect::default(), max: Rect::default() }.minimises(x, 215.0);
+        assert!(own(HTMINBUTTON, 885.0) && own(HTCLIENT, 885.0));
+        assert!(!own(HTCLIENT, 990.0) && !own(HTCLIENT, 500.0), "the button to close, and tabs");
     }
     /// Needs a window called `genie-test`: `cargo test -p smooth-shell pours -- --ignored --nocapture`
     #[test]
