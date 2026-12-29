@@ -79,6 +79,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::Github => Some(format!("GitHub: {}", s.detail)),
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
@@ -101,6 +102,10 @@ fn detail(st: &State, i: Island) -> String {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
+        }
+        Island::Github => {
+            let day = Date::of(st.now);
+            format!("{} {}", st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2), tr("today"))
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
         _ => String::new(),
@@ -424,15 +429,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Github => {
             let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);
             f.icon(g::CODE, 14.0, c.dim);
-            f.gap(8.0);
+            f.gap(6.0);
             f.text(&today.to_string(), 13.0, 600, c.text);
-            f.gap(5.0);
-            f.text(tr("today"), 12.5, 400, c.dim);
-            f.gap(9.0);
+            f.gap(7.0);
             for i in (0..7).rev() {
                 let level = st.github.iter().find(|d| d.0 == day.add(-i)).map_or(0, |d| d.1);
-                f.add(10.0, |ui, r| ui.p.fill(r.center(10.0, 10.0), 3.0, level_color(&c, level)));
-                f.gap(if i > 0 { 3.0 } else { 0.0 });
+                // The more there was, the taller; a day without anything is a dot.
+                let h = 4.0 + 3.0 * (level as f32).min(4.0);
+                f.add(4.0, |ui, r| ui.p.fill(rect(r.x, r.cy() + 8.0 - h, 4.0, h), 2.0, level_color(&c, level)));
+                f.gap(if i > 0 { 2.0 } else { 0.0 });
             }
         }
         Island::ScreenTime => {
