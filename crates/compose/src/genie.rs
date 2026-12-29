@@ -128,9 +128,9 @@ pub struct Genie {
 impl Genie {
     /// `win` is a window of ours that covers where it happens; `source` is the one to pour. Nothing is seen before `at`.
     ///
-    /// `edges`: how wide the edges at its left and at its top are that can be grabbed, but not seen. The size of a picture
-    /// is told without them, and yet the picture begins with them. It is a question, because the answer may need the size.
-    pub fn new(win: isize, source: isize, edges: impl FnOnce((f32, f32)) -> (f32, f32)) -> Option<Genie> {
+    /// `part`: what to show of the picture. A window has edges that can be grabbed, but not seen, and they may be in it.
+    /// It is a question, because the answer needs the size that Windows tells.
+    pub fn new(win: isize, source: isize, part: impl FnOnce((f32, f32)) -> Rect) -> Option<Genie> {
         let (win, source) = (HWND(win as _), HWND(source as _));
         let tree = Tree::new(win)?;
         let make = shared()?;
@@ -144,11 +144,14 @@ impl Genie {
             let fade = tree.dev.CreateEffectGroup().ok()?;
             fade.SetOpacity2(0.0).ok()?;
             tree.host.SetEffect(&fade).ok()?;
-            let mut g = Genie { tree, fade, strips: vec![], size: (size.cx as f32, size.cy as f32) };
-            let whole = RECT { left: 0, top: 0, right: size.cx, bottom: size.cy };
-            let (ex, ey) = edges(g.size);
-            let (ex, ey) = (ex.round() as i32, ey.round() as i32);
-            let seen = RECT { left: ex, top: ey, right: ex + size.cx, bottom: ey + size.cy };
+            let part = part((size.cx as f32, size.cy as f32));
+            let (x, y, w, h) = (part.x.round() as i32, part.y.round() as i32, part.w.round() as i32, part.h.round() as i32);
+            if w <= 0 || h <= 0 {
+                return None;
+            }
+            let mut g = Genie { tree, fade, strips: vec![], size: (w as f32, h as f32) };
+            let whole = RECT { left: 0, top: 0, right: w, bottom: h };
+            let seen = RECT { left: x, top: y, right: x + w, bottom: y + h };
             for i in 0..STRIPS {
                 const ENABLE_3D: u32 = 0x400_0000;
                 let p = DWM_THUMBNAIL_PROPERTIES {
