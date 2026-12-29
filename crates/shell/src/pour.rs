@@ -335,8 +335,8 @@ impl Play {
             Play { h, way, genie, _stage: stage, still: None, from: now, party: false, corner: (all.x, all.y), window: here(window), icon: mouth(here(icon)), t: back as u8 as f32, step, last: now };
         p.genie.at(way, p.window, p.icon, p.t).then_some(p)
     }
-    /// A window that has just been shown.
-    fn opens(h: isize) -> Option<Play> {
+    /// A window that has just been shown. `news` says whether it is one that has to come out of its icon.
+    fn opens(h: isize, news: impl FnOnce(String) -> bool) -> Option<Play> {
         let w = hwnd(h);
         let (style, ex) = unsafe { (GetWindowLongW(w, GWL_STYLE) as u32, GetWindowLongW(w, GWL_EXSTYLE) as u32) };
         if style & (WS_THICKFRAME | WS_MINIMIZEBOX).0 == 0 || ex & WS_EX_TOPMOST.0 != 0 || unsafe { IsIconic(w).as_bool() } {
@@ -345,6 +345,9 @@ impl Play {
         let window = seen(h).filter(|r| r.w >= 200.0 && r.h >= 120.0)?;
         let (aumid, exe) = wins::who(h)?;
         let icon = icon(h).or_else(|| home(&aumid, &exe))?;
+        if !news(app(&aumid, &exe)) {
+            return None;
+        }
         let (m, _) = monitor(h)?;
         // With the room for its shadow, which would be seen around nothing.
         let around = 48.0;
@@ -507,17 +510,67 @@ fn silent_ones() -> bool {
         false
     })
 }
+/// Which of the apps on the bar it is. Steam and its helper are the same one.
+fn which(aumid: &str, exe: &str, all: &[(String, String, [i16; 4])]) -> Option<usize> {
+    let apps: Vec<(&str, &str)> = all.iter().map(|a| (a.0.as_str(), a.1.as_str())).collect();
+    smooth_core::tasks::match_app(aumid, exe, &apps).or_else(|| apps.iter().position(|a| a.0.eq_ignore_ascii_case(exe)))
+}
+/// A name for the app of a window, the same for all of its windows.
+fn app(aumid: &str, exe: &str) -> String {
+    let known = HOMES.lock().ok().and_then(|all| Some(all[which(aumid, exe, &all)?].0.clone()));
+    known.unwrap_or_else(|| if aumid.is_empty() { exe } else { aumid }.to_lowercase())
+}
 /// The icon of the app a new window belongs to. One that is not on the bar yet gets its icon after the last.
 fn home(aumid: &str, exe: &str) -> Option<Rect> {
     let all = HOMES.lock().ok()?;
-    let apps: Vec<(&str, &str)> = all.iter().map(|a| (a.0.as_str(), a.1.as_str())).collect();
-    let i = smooth_core::tasks::match_app(aumid, exe, &apps).or_else(|| apps.iter().position(|a| a.0.eq_ignore_ascii_case(exe)));
+    let i = which(aumid, exe, &all);
     let r = of4(all[i.unwrap_or(all.len().checked_sub(1)?)].2);
     (r.w > 0.0 && r.h > 0.0).then(|| if i.is_some() { r } else { r.offset(r.w / 2.0, 0.0) })
 }
 fn of4(p: [i16; 4]) -> Rect {
     let [l, t, r, b] = p.map(f32::from);
     rect(l, t, r - l, b - t)
+}
+
+/// A program that starts shows one window after the other: that it is loading, who is there, and at last itself. Only the
+/// first one comes out of the icon, or the same program would be opened three times.
+#[derive(Default)]
+struct Starts(HashMap<isize, Shown>);
+struct Shown {
+    app: String,
+    since: Instant,
+    gone: Option<Instant>,
+}
+impl Starts {
+    /// So long after one window the next still belongs to the start.
+    const START: Duration = Duration::from_secs(20);
+    /// One that comes so soon after another has gone takes its place.
+    const INSTEAD: Duration = Duration::from_secs(5);
+    /// A window has been shown. Is it news? `back`: it was minimised until now.
+    fn comes(&mut self, h: isize, app: String, back: bool, now: Instant) -> bool {
+        let near = |t: Instant, d: Duration| now.saturating_duration_since(t) < d;
+        self.0.retain(|_, s| near(s.since, Self::START) || s.gone.is_none_or(|g| near(g, Self::INSTEAD)));
+        // It never went away.
+        let again = !back && self.0.get(&h).is_some_and(|s| s.gone.is_none());
+        // Folders are often opened one after the other, and each of them is meant.
+        let folder = app.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) || app.to_lowercase().ends_with("\\explorer.exe");
+        let starting = !folder && self.0.values().any(|s| s.app == app && (near(s.since, Self::START) || s.gone.is_some_and(|g| near(g, Self::INSTEAD))));
+        if !back {
+            self.0.insert(h, Shown { app, since: now, gone: None });
+        }
+        !again && !starting
+    }
+    fn goes(&mut self, h: isize, now: Instant) {
+        if let Some(s) = self.0.get_mut(&h) {
+            s.gone.get_or_insert(now);
+        }
+    }
+    /// The user has closed it, so whatever this app shows next was asked for.
+    fn closed(&mut self, h: isize) {
+        if let Some(app) = self.0.get(&h).map(|s| s.app.clone()) {
+            self.0.retain(|_, s| s.app != app);
+        }
+    }
 }
 
 /// A window whose button to close is down, as it looked then.
@@ -654,6 +707,9 @@ struct Scene {
     /// The mouse button was down at the last look, and on which window it went down.
     down: Option<isize>,
     cover: Option<Cover>,
+    starts: Starts,
+    /// They have been poured out already, but their programs were too busy to come back in time. Minecraft is while it loads.
+    late: Vec<isize>,
 }
 /// One after the other, but all of them soon.
 fn queue(n: usize) -> impl Fn(usize) -> Duration {
@@ -670,16 +726,22 @@ impl Scene {
             SHOWN => {
                 // It may be one of those that are on their way.
                 if !self.all.iter().any(|p| p.h == h) && self.cover.is_none() {
-                    self.all.extend(Play::opens(h));
+                    let starts = &mut self.starts;
+                    self.all.extend(Play::opens(h, |app| starts.comes(h, app, false, Instant::now())));
                 }
                 return;
             }
             RESTORED => {
+                if let Some(i) = self.late.iter().position(|l| *l == h) {
+                    self.late.swap_remove(i);
+                    return;
+                }
                 // Not brought back by us: the program did it itself, or Windows had kept no picture of it to pour out. Then it
                 // comes out of its icon like a new one. Several at once would photograph each other.
                 let busy = self.cover.is_some() || self.all.iter().any(|p| p.h == h || p.step == Step::Opening);
                 if !busy {
-                    self.all.extend(Play::opens(h));
+                    let starts = &mut self.starts;
+                    self.all.extend(Play::opens(h, |app| starts.comes(h, app, true, Instant::now())));
                 }
                 return;
             }
@@ -694,7 +756,9 @@ impl Scene {
                 return wins::close(h);
             }
             GONE => {
+                self.starts.goes(h, Instant::now());
                 if let Some(s) = self.snap.take_if(|s| s.h == h) {
+                    self.starts.closed(h);
                     self.all.retain(|p| p.h != h);
                     match (s.picture, &self.wind) {
                         (Picture::Fades(p), _) => self.all.extend(Play::closes(h, s.window, p)),
@@ -705,6 +769,7 @@ impl Scene {
                 return;
             }
             AWAY | PRESSED => self.cover = None,
+            MINIMISED => self.late.retain(|l| *l != h),
             _ => {}
         }
         hear(&mut self.all, what, h)
@@ -820,7 +885,15 @@ impl Scene {
         self.away = open;
     }
     fn go(&mut self, now: Instant) {
-        self.all.retain_mut(|p| p.go(now));
+        let late = &mut self.late;
+        let asleep = |h: isize| wins::exists(h) && unsafe { IsIconic(hwnd(h)).as_bool() };
+        self.all.retain_mut(|p| {
+            let on = p.go(now);
+            if !on && matches!(p.step, Step::Landing(_)) && asleep(p.h) {
+                late.push(p.h);
+            }
+            on
+        });
         let party = || self.all.iter().filter(|p| p.party);
         if party().next().is_some() && party().all(|p| p.step == Step::There) {
             let (plays, rest) = std::mem::take(&mut self.all).into_iter().partition(|p| p.party);
@@ -831,9 +904,10 @@ impl Scene {
                 away.iter().rev().for_each(|h| wins::activate(*h));
             }
         }
-        if self.cover.as_mut().is_some_and(|c| !c.go(now)) {
-            self.cover = None;
+        if let Some(c) = self.cover.take_if(|c| !c.go(now)) {
+            self.late.extend(c.all.iter().copied().filter(|h| asleep(*h)));
         }
+        self.late.retain(|h| wins::exists(*h));
         // Not when the window is gone: that news may still be on its way to us.
         self.snap.take_if(|s| now >= s.until);
         if let Some(w) = &self.wind {
@@ -941,7 +1015,7 @@ unsafe extern "system" fn heard(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, ch
     }
     if (EVENT_OBJECT_DESTROY..=EVENT_OBJECT_HIDE).contains(&ev) {
         if obj == OBJID_WINDOW.0 && child == 0 {
-            let closes = closing() != Closing::Windows;
+            let closes = closing() != Closing::Windows || OPENS.load(Relaxed);
             // Menus and the like come and go all the time.
             let own = |h: HWND| unsafe { GetWindowLongW(h, GWL_STYLE) } as u32 & WS_CHILD.0 == 0;
             match ev {
@@ -1035,6 +1109,64 @@ mod tests {
         assert_eq!(home("", r"c:\B.exe"), Some(rect(150.0, 10.0, 40.0, 40.0)));
         assert_eq!(home("", r"C:\new.exe"), Some(rect(170.0, 10.0, 40.0, 40.0)), "after the last");
         homes(vec![]);
+    }
+    #[test]
+    fn a_program_that_starts_is_opened_once() {
+        let t = Instant::now();
+        let at = |s: u64| t + Duration::from_secs(s);
+        let comes = |s: &mut Starts, h: isize, app: &str, now: u64| s.comes(h, app.into(), false, at(now));
+        let mut s = Starts::default();
+        assert!(comes(&mut s, 1, "steam", 0), "it is loading");
+        s.goes(1, at(8));
+        assert!(!comes(&mut s, 2, "steam", 9), "who is there");
+        assert!(comes(&mut s, 3, "files", 10), "another app");
+        s.goes(2, at(60));
+        assert!(!comes(&mut s, 4, "steam", 62), "and at last itself, in place of the one before");
+        assert!(comes(&mut s, 5, "steam", 200), "a second window much later");
+        assert!(!comes(&mut s, 5, "steam", 300), "shown again without having gone");
+        s.goes(5, at(400));
+        s.goes(5, at(500));
+        assert!(comes(&mut s, 5, "steam", 501), "back from the tray, and only the first news of its going counts");
+        s.closed(5);
+        assert!(comes(&mut s, 6, "steam", 502), "closed and opened again by hand");
+        assert!(!s.comes(6, "steam".into(), true, at(505)), "minimised by itself while it starts");
+        assert!(s.comes(6, "steam".into(), true, at(600)));
+        assert!(comes(&mut s, 7, r"C:\Windows\explorer.exe", 700) && comes(&mut s, 8, r"C:\Windows\explorer.exe", 701), "folders");
+    }
+    /// Needs a window called `genie-busy` that does not answer for four seconds once it is minimised.
+    #[test]
+    #[ignore]
+    fn a_busy_one_is_poured_once() {
+        let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let w = FindWindowW(None, w!("genie-busy")).unwrap();
+            let h = id(w);
+            icons(&[(h, [900, 1000, 944, 1044])]);
+            set(Duration::from_millis(380), Some(Way::Genie), true, Closing::Windows);
+            wait(200);
+            let stages = || {
+                let (mut n, mut at) = (0, None);
+                while let Ok(s) = FindWindowExW(None, at, w!("STATIC"), None) {
+                    n += (wins::pid(s) == std::process::id() && IsWindowVisible(s).as_bool()) as u32;
+                    at = Some(s);
+                }
+                n
+            };
+            wins::minimize(h);
+            wait(900);
+            assert!(IsIconic(w).as_bool());
+            activate(h);
+            let (mut times, mut was) = (0, 0);
+            for _ in 0..700 {
+                let n = stages();
+                times += (n > 0 && was == 0) as u32;
+                was = n;
+                wait(10);
+            }
+            assert!(!IsIconic(w).as_bool(), "it has come back in the end");
+            assert_eq!(times, 1);
+        }
     }
     #[test]
     fn finds_the_button_to_minimise() {
