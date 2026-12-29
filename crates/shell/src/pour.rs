@@ -58,6 +58,13 @@ const CLOSING: u32 = WM_APP + 9;
 const CLOSE: u32 = WM_APP + 10;
 /// The settings are others.
 const CHANGED: u32 = WM_APP + 11;
+/// Another window came to the front.
+const FRONT: u32 = WM_APP + 12;
+
+/// Programs made with the newer kits of Microsoft, Files among them. Their buttons belong to a window inside, and Windows
+/// tells nobody when one is pressed. While one of them can be seen, we look at the mouse ourselves.
+const SILENT: [&str; 5] = ["WinUIDesktopWin32WindowClass", "ApplicationFrameWindow", "CASCADIA_HOSTING_WINDOW_CLASS", "Notepad", "CabinetWClass"];
+const LOOK: u32 = 15;
 
 pub fn icons(all: &[(isize, [i16; 4])]) {
     if let Ok(mut i) = ICONS.lock() {
@@ -444,6 +451,28 @@ impl Drop for Play {
     }
 }
 
+fn silent(w: HWND) -> bool {
+    let mut name = [0; 40];
+    let n = unsafe { GetClassNameW(w, &mut name) }.max(0) as usize;
+    SILENT.contains(&String::from_utf16_lossy(&name[..n]).as_str())
+}
+fn silent_ones() -> bool {
+    let shown = |w: HWND| unsafe {
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(w, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+        IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() && cloaked == 0
+    };
+    SILENT.iter().any(|class| {
+        let (class, mut at) = (HSTRING::from(*class), None);
+        while let Ok(w) = unsafe { FindWindowExW(None, at, &class, None) } {
+            if shown(w) {
+                return true;
+            }
+            at = Some(w);
+        }
+        false
+    })
+}
 /// The icon of the app a new window belongs to. One that is not on the bar yet gets its icon after the last.
 fn home(aumid: &str, exe: &str) -> Option<Rect> {
     let all = HOMES.lock().ok()?;
@@ -586,6 +615,10 @@ struct Scene {
     /// Only there while windows are to fall to dust.
     wind: Option<Wind>,
     clouds: Vec<Cloud>,
+    /// Runs while one of the silent ones can be seen.
+    timer: usize,
+    /// The mouse button was down at the last look, and on which window it went down.
+    down: Option<isize>,
     cover: Option<Cover>,
 }
 /// One after the other, but all of them soon.
@@ -607,7 +640,11 @@ impl Scene {
                 }
                 return;
             }
-            CHANGED => return self.prepare(),
+            CHANGED => {
+                self.prepare();
+                return self.front(id(unsafe { GetForegroundWindow() }));
+            }
+            FRONT => return self.front(h),
             CLOSING => return self.photograph(h),
             CLOSE => {
                 self.photograph(h);
@@ -638,6 +675,48 @@ impl Scene {
         }
         if wanted && self.wind.is_none() {
             self.wind = Wind::new();
+        }
+    }
+    /// Every time the front changes: is there a silent one to be clicked at? Not in a game or a film.
+    fn front(&mut self, h: isize) {
+        let wanted = TIME.load(Relaxed) != 0 && (seen(h).is_some() || unsafe { IsIconic(hwnd(h)).as_bool() } || wins::is_shell(wins::pid(hwnd(h)))) && silent_ones();
+        unsafe {
+            if wanted && self.timer == 0 {
+                self.timer = SetTimer(None, 0, LOOK, None);
+                // It may be here because its button was pressed just now.
+                self.down = None;
+                self.look();
+            } else if !wanted && self.timer != 0 {
+                let _ = KillTimer(None, std::mem::take(&mut self.timer));
+                if let Some(h) = self.down.take() {
+                    self.hear(LET_GO, h);
+                }
+            }
+        }
+    }
+    /// What Windows would have told us about the mouse.
+    fn look(&mut self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        let main = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        match (unsafe { GetAsyncKeyState(main.0 as i32) } < 0, self.down) {
+            (true, None) => {
+                let mut p = POINT::default();
+                let root = unsafe {
+                    let _ = GetCursorPos(&mut p);
+                    GetAncestor(WindowFromPoint(p), GA_ROOT)
+                };
+                self.down = Some(id(root));
+                if silent(root) {
+                    if let Some(b) = on_button(root) {
+                        self.hear(b, id(root));
+                    }
+                }
+            }
+            (false, Some(h)) => {
+                self.down = None;
+                self.hear(LET_GO, h);
+            }
+            _ => {}
         }
     }
     fn photograph(&mut self, h: isize) {
@@ -833,6 +912,7 @@ unsafe extern "system" fn heard(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, ch
     }
     let root = unsafe { GetAncestor(h, GA_ROOT) };
     match ev {
+        EVENT_SYSTEM_FOREGROUND => tell(FRONT, id(root)),
         EVENT_SYSTEM_CAPTURESTART => on_button(root).is_some_and(|b| tell(b, id(root))),
         EVENT_SYSTEM_CAPTUREEND => tell(LET_GO, id(root)),
         EVENT_SYSTEM_MINIMIZESTART => tell(MINIMISED, id(h)),
@@ -842,7 +922,12 @@ unsafe extern "system" fn heard(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, ch
 
 fn run() {
     unsafe {
-        for (a, b) in [(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTUREEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART), (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE)] {
+        for (a, b) in [
+            (EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTUREEND),
+            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART),
+            (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
+            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+        ] {
             SetWinEventHook(a, b, None, Some(heard), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
         let mut scene = Scene::default();
@@ -850,7 +935,7 @@ fn run() {
         // Makes the queue, so nothing sent from now on gets lost.
         let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);
         THREAD.store(GetCurrentThreadId(), Relaxed);
-        scene.prepare();
+        scene.hear(CHANGED, 0);
         loop {
             // With nothing to show it sleeps.
             if scene.quiet() && !GetMessageW(&mut m, None, 0, 0).as_bool() {
@@ -858,8 +943,10 @@ fn run() {
             }
             let mut got = scene.quiet() || PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool();
             while got {
-                if m.hwnd.is_invalid() && (PRESSED..=CHANGED).contains(&m.message) {
+                if m.hwnd.is_invalid() && (PRESSED..=FRONT).contains(&m.message) {
                     scene.hear(m.message, m.lParam.0);
+                } else if m.message == WM_TIMER && m.hwnd.is_invalid() {
+                    scene.look();
                 } else {
                     DispatchMessageW(&m);
                 }
