@@ -740,6 +740,9 @@ impl Overlay {
                 // What grows from less swings further, so the place of the pointer stands out.
                 let near = (1.0 - f / 600.0).max(0.0);
                 c.enter(Away { x: pull, y: dy, scale: 0.66 - 0.36 * near }, motion.emerge(near), after, motion.content_out())
+            } else if self.alone {
+                longest = motion.farewell().saturating_sub(motion.popover());
+                c.retire(Away { x: 0.0, y: dy, scale: 0.4 }, motion.farewell())
             } else {
                 // The furthest go first, the last one is where the pointer was.
                 let after = motion.wave((last - f) * 0.4);

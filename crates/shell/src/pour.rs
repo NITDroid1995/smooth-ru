@@ -8,7 +8,9 @@
 //! icon. One that is closed leaves nothing to draw, so it is photographed when its button is pressed. In both cases the
 //! movement of Windows stays on: it begins and ends with next to nothing to see, which hides that we are a little late.
 use crate::win;
+use smooth_compose::dust::{room, Dust, Photo, Wind};
 use smooth_compose::genie::{mouth, Genie, Way};
+use smooth_core::config::Closing;
 use smooth_core::{rect, Rect};
 use smooth_platform::util::{hwnd, id};
 use smooth_platform::wins;
@@ -32,8 +34,10 @@ static THREAD: AtomicU32 = AtomicU32::new(0);
 static TIME: AtomicU32 = AtomicU32::new(0);
 /// How they are minimised; `None` leaves it to Windows.
 static WAY: Mutex<Option<Way>> = Mutex::new(None);
-/// Also those that are opened and closed.
+/// Also those that are opened.
 static OPENS: AtomicBool = AtomicBool::new(false);
+/// And how those go that are closed.
+static CLOSES: Mutex<Closing> = Mutex::new(Closing::Windows);
 /// The windows with their icons, in pixels of the desktop: left, top, right, bottom.
 static ICONS: Mutex<Vec<(isize, [i16; 4])>> = Mutex::new(Vec::new());
 
@@ -52,6 +56,15 @@ const GONE: u32 = WM_APP + 8;
 /// The button to close is down.
 const CLOSING: u32 = WM_APP + 9;
 const CLOSE: u32 = WM_APP + 10;
+/// The settings are others.
+const CHANGED: u32 = WM_APP + 11;
+/// Another window came to the front.
+const FRONT: u32 = WM_APP + 12;
+
+/// Programs made with the newer kits of Microsoft, Files among them. Their buttons belong to a window inside, and Windows
+/// tells nobody when one is pressed. While one of them can be seen, we look at the mouse ourselves.
+const SILENT: [&str; 5] = ["WinUIDesktopWin32WindowClass", "ApplicationFrameWindow", "CASCADIA_HOSTING_WINDOW_CLASS", "Notepad", "CabinetWClass"];
+const LOOK: u32 = 15;
 
 pub fn icons(all: &[(isize, [i16; 4])]) {
     if let Ok(mut i) = ICONS.lock() {
@@ -68,16 +81,31 @@ fn way() -> Option<Way> {
     WAY.lock().ok().and_then(|w| *w).filter(|_| TIME.load(Relaxed) != 0)
 }
 /// No time at all switches everything off.
-pub fn set(time: Duration, way: Option<Way>, opens: bool) {
-    let time = if way.is_some() || opens { time } else { Duration::ZERO };
+pub fn set(time: Duration, way: Option<Way>, opens: bool, closing: Closing) {
+    let time = if way.is_some() || opens || closing != Closing::Windows { time } else { Duration::ZERO };
     if let Ok(mut w) = WAY.lock() {
         *w = way;
+    }
+    if let Ok(mut c) = CLOSES.lock() {
+        *c = closing;
     }
     OPENS.store(opens, Relaxed);
     TIME.store(time.as_millis() as u32, Relaxed);
     static ONCE: std::sync::Once = std::sync::Once::new();
     if !time.is_zero() {
-        ONCE.call_once(|| smooth_platform::util::thread("pour", run));
+        ONCE.call_once(|| {
+            smooth_platform::util::thread("pour", run);
+            let _ = smooth_platform::keys::CLOSING.set(alt_f4);
+        });
+    }
+    tell(CHANGED, 0);
+}
+fn closing() -> Closing {
+    CLOSES.lock().map_or(Closing::Windows, |c| *c)
+}
+fn alt_f4() {
+    if closing() != Closing::Windows {
+        tell(CLOSING, wins::root_owner(wins::foreground()));
     }
 }
 fn tell(what: u32, h: isize) -> bool {
@@ -102,7 +130,7 @@ pub fn activate(h: isize) {
 }
 pub fn close(h: isize) {
     // Only of the one in front it is certain that nothing lies over it.
-    if !OPENS.load(Relaxed) || wins::root_owner(wins::foreground()) != h || !tell(CLOSE, h) {
+    if closing() == Closing::Windows || wins::root_owner(wins::foreground()) != h || !tell(CLOSE, h) {
         wins::close(h);
     }
 }
@@ -321,14 +349,12 @@ impl Play {
         p.genie.at(way, p.window, p.icon, 1.0).then_some(p)
     }
     /// Let the photograph of a window that is gone fade.
-    fn closes(s: Snap) -> Option<Play> {
-        let r = s.window;
+    fn closes(h: isize, r: Rect, picture: Stage) -> Option<Play> {
         let stage = Stage(win::stage(r.x as i32, r.y as i32, r.w as i32, r.h as i32)?);
-        let genie = Genie::new(stage.0, s.picture.0, |_| (0.0, 0.0))?;
+        let genie = Genie::new(stage.0, picture.0, |_| (0.0, 0.0))?;
         let now = Instant::now();
         let window = rect(0.0, 0.0, r.w, r.h);
-        let p =
-            Play { h: s.h, way: Way::Fade, genie, _stage: stage, still: Some(s.picture), from: now, party: false, corner: (r.x, r.y), window, icon: window, t: 0.0, step: Step::Closing, last: now };
+        let p = Play { h, way: Way::Fade, genie, _stage: stage, still: Some(picture), from: now, party: false, corner: (r.x, r.y), window, icon: window, t: 0.0, step: Step::Closing, last: now };
         p.genie.at(p.way, window, window, 0.0).then_some(p)
     }
     fn draw(&self) -> bool {
@@ -425,6 +451,28 @@ impl Drop for Play {
     }
 }
 
+fn silent(w: HWND) -> bool {
+    let mut name = [0; 40];
+    let n = unsafe { GetClassNameW(w, &mut name) }.max(0) as usize;
+    SILENT.contains(&String::from_utf16_lossy(&name[..n]).as_str())
+}
+fn silent_ones() -> bool {
+    let shown = |w: HWND| unsafe {
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(w, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+        IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() && cloaked == 0
+    };
+    SILENT.iter().any(|class| {
+        let (class, mut at) = (HSTRING::from(*class), None);
+        while let Ok(w) = unsafe { FindWindowExW(None, at, &class, None) } {
+            if shown(w) {
+                return true;
+            }
+            at = Some(w);
+        }
+        false
+    })
+}
 /// The icon of the app a new window belongs to. One that is not on the bar yet gets its icon after the last.
 fn home(aumid: &str, exe: &str) -> Option<Rect> {
     let all = HOMES.lock().ok()?;
@@ -439,17 +487,60 @@ fn of4(p: [i16; 4]) -> Rect {
 }
 
 /// A window whose button to close is down, as it looked then.
+enum Picture {
+    Fades(Stage),
+    Dust(Photo),
+}
 struct Snap {
     h: isize,
     window: Rect,
-    picture: Stage,
+    picture: Picture,
     until: Instant,
 }
 impl Snap {
-    fn take(h: isize) -> Option<Snap> {
+    fn take(h: isize, wind: Option<&Wind>) -> Option<Snap> {
         let r = seen(h)?;
-        let picture = Stage(win::still(r.x as i32, r.y as i32, r.w as i32, r.h as i32, true)?);
+        // Little ones and dialogs would only make a mess.
+        let worth = r.w >= 200.0 && r.h >= 120.0 && wins::who(h).is_some();
+        let dust = wind.filter(|_| worth).and_then(|w| w.photo(&win::pixels(r.x as i32, r.y as i32, r.w as i32, r.h as i32)?, r.w as u32, r.h as u32));
+        let picture = match dust {
+            Some(p) => Picture::Dust(p),
+            None => Picture::Fades(Stage(win::still(r.x as i32, r.y as i32, r.w as i32, r.h as i32, true)?)),
+        };
         Some(Snap { h, window: r, picture, until: Instant::now() + Duration::from_secs(4) })
+    }
+}
+
+/// A closed window on its way with the wind.
+struct Cloud {
+    // Before the stage it is on.
+    dust: Dust,
+    _stage: Stage,
+    t: f32,
+    last: Instant,
+}
+impl Cloud {
+    fn new(wind: &Wind, r: Rect, photo: Photo) -> Option<Cloud> {
+        let middle = POINT { x: r.cx() as i32, y: r.cy() as i32 };
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let m = unsafe { MonitorFromPoint(middle, MONITOR_DEFAULTTONEAREST) };
+        unsafe { GetMonitorInfoW(m, &mut i) }.ok().ok()?;
+        let (mut dpi, mut same) = (96, 96);
+        let _ = unsafe { GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dpi, &mut same) };
+        let (m, scale) = (of(i.rcMonitor), dpi as f32 / 96.0);
+        // The wind does not blow onto another screen, but a window may lie on two of them.
+        let all = room(r, scale);
+        let (l, t) = (all.x.max(m.x.min(r.x)), all.y.max(m.y.min(r.y)));
+        let (w, h) = (all.right().min(m.right().max(r.right())) - l, all.bottom().min(m.bottom().max(r.bottom())) - t);
+        let stage = Stage(win::stage(l as i32, t as i32, w as i32, h as i32)?);
+        let dust = Dust::new(wind, photo, stage.0, (w as u32, h as u32), (r.x - l, r.y - t), scale)?;
+        Some(Cloud { dust, _stage: stage, t: 0.0, last: Instant::now() })
+    }
+    fn go(&mut self, wind: &Wind, now: Instant) -> bool {
+        let time = TIME.load(Relaxed).max(1) as f32 / 1000.0 * 2.5;
+        self.t += (now - self.last).as_secs_f32().min(0.034) / time;
+        self.last = now;
+        self.t < 1.0 && self.dust.at(wind, self.t).is_ok()
     }
 }
 
@@ -521,6 +612,13 @@ struct Scene {
     away: Vec<isize>,
     lister: wins::Lister,
     snap: Option<Snap>,
+    /// Only there while windows are to fall to dust.
+    wind: Option<Wind>,
+    clouds: Vec<Cloud>,
+    /// Runs while one of the silent ones can be seen.
+    timer: usize,
+    /// The mouse button was down at the last look, and on which window it went down.
+    down: Option<isize>,
     cover: Option<Cover>,
 }
 /// One after the other, but all of them soon.
@@ -530,7 +628,7 @@ fn queue(n: usize) -> impl Fn(usize) -> Duration {
 }
 impl Scene {
     fn quiet(&self) -> bool {
-        self.all.is_empty() && self.snap.is_none() && self.cover.is_none()
+        self.all.is_empty() && self.snap.is_none() && self.cover.is_none() && self.clouds.is_empty()
     }
     fn hear(&mut self, what: u32, h: isize) {
         match what {
@@ -542,15 +640,24 @@ impl Scene {
                 }
                 return;
             }
-            CLOSING => return self.snap = Snap::take(h),
+            CHANGED => {
+                self.prepare();
+                return self.front(id(unsafe { GetForegroundWindow() }));
+            }
+            FRONT => return self.front(h),
+            CLOSING => return self.photograph(h),
             CLOSE => {
-                self.snap = Snap::take(h);
+                self.photograph(h);
                 return wins::close(h);
             }
             GONE => {
                 if let Some(s) = self.snap.take_if(|s| s.h == h) {
                     self.all.retain(|p| p.h != h);
-                    self.all.extend(Play::closes(s));
+                    match (s.picture, &self.wind) {
+                        (Picture::Fades(p), _) => self.all.extend(Play::closes(h, s.window, p)),
+                        (Picture::Dust(p), Some(w)) => self.clouds.extend(Cloud::new(w, s.window, p)),
+                        _ => {}
+                    }
                 }
                 return;
             }
@@ -558,6 +665,64 @@ impl Scene {
             _ => {}
         }
         hear(&mut self.all, what, h)
+    }
+    fn prepare(&mut self) {
+        let wanted = closing() == Closing::Dust && TIME.load(Relaxed) != 0;
+        if !wanted || self.wind.as_ref().is_some_and(|w| !w.valid()) {
+            self.clouds.clear();
+            self.snap = None;
+            self.wind = None;
+        }
+        if wanted && self.wind.is_none() {
+            self.wind = Wind::new();
+        }
+    }
+    /// Every time the front changes: is there a silent one to be clicked at? Not in a game or a film.
+    fn front(&mut self, h: isize) {
+        let wanted = TIME.load(Relaxed) != 0 && (seen(h).is_some() || unsafe { IsIconic(hwnd(h)).as_bool() } || wins::is_shell(wins::pid(hwnd(h)))) && silent_ones();
+        unsafe {
+            if wanted && self.timer == 0 {
+                self.timer = SetTimer(None, 0, LOOK, None);
+                // It may be here because its button was pressed just now.
+                self.down = None;
+                self.look();
+            } else if !wanted && self.timer != 0 {
+                let _ = KillTimer(None, std::mem::take(&mut self.timer));
+                if let Some(h) = self.down.take() {
+                    self.hear(LET_GO, h);
+                }
+            }
+        }
+    }
+    /// What Windows would have told us about the mouse.
+    fn look(&mut self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+        let main = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        match (unsafe { GetAsyncKeyState(main.0 as i32) } < 0, self.down) {
+            (true, None) => {
+                let mut p = POINT::default();
+                let root = unsafe {
+                    let _ = GetCursorPos(&mut p);
+                    GetAncestor(WindowFromPoint(p), GA_ROOT)
+                };
+                self.down = Some(id(root));
+                if silent(root) {
+                    if let Some(b) = on_button(root) {
+                        self.hear(b, id(root));
+                    }
+                }
+            }
+            (false, Some(h)) => {
+                self.down = None;
+                self.hear(LET_GO, h);
+            }
+            _ => {}
+        }
+    }
+    fn photograph(&mut self, h: isize) {
+        // The graphics card may have been replaced, or its driver.
+        self.prepare();
+        self.snap = Snap::take(h, self.wind.as_ref());
     }
     fn desk(&mut self) {
         self.cover = None;
@@ -628,6 +793,9 @@ impl Scene {
         }
         // Not when the window is gone: that news may still be on its way to us.
         self.snap.take_if(|s| now >= s.until);
+        if let Some(w) = &self.wind {
+            self.clouds.retain_mut(|c| c.go(w, now));
+        }
     }
 }
 
@@ -722,20 +890,21 @@ fn on_button(root: HWND) -> Option<u32> {
     if t.minimises(x, y) {
         return (way().is_some() && icon(id(root)).is_some()).then_some(PRESSED);
     }
-    (OPENS.load(Relaxed) && t.closes(x, y)).then_some(CLOSING)
+    (closing() != Closing::Windows && t.closes(x, y)).then_some(CLOSING)
 }
 unsafe extern "system" fn heard(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if h.is_invalid() || ev == EVENT_SYSTEM_MINIMIZESTART && (obj != OBJID_WINDOW.0 || child != 0) || TIME.load(Relaxed) == 0 {
         return;
     }
     if (EVENT_OBJECT_DESTROY..=EVENT_OBJECT_HIDE).contains(&ev) {
-        if obj == OBJID_WINDOW.0 && child == 0 && OPENS.load(Relaxed) {
+        if obj == OBJID_WINDOW.0 && child == 0 {
+            let closes = closing() != Closing::Windows;
             // Menus and the like come and go all the time.
             let own = |h: HWND| unsafe { GetWindowLongW(h, GWL_STYLE) } as u32 & WS_CHILD.0 == 0;
             match ev {
-                EVENT_OBJECT_SHOW if own(h) => tell(SHOWN, id(h)),
-                EVENT_OBJECT_HIDE if own(h) => tell(GONE, id(h)),
-                EVENT_OBJECT_DESTROY => tell(GONE, id(h)),
+                EVENT_OBJECT_SHOW if OPENS.load(Relaxed) && own(h) => tell(SHOWN, id(h)),
+                EVENT_OBJECT_HIDE if closes && own(h) => tell(GONE, id(h)),
+                EVENT_OBJECT_DESTROY if closes => tell(GONE, id(h)),
                 _ => false,
             };
         }
@@ -743,6 +912,7 @@ unsafe extern "system" fn heard(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, ch
     }
     let root = unsafe { GetAncestor(h, GA_ROOT) };
     match ev {
+        EVENT_SYSTEM_FOREGROUND => tell(FRONT, id(root)),
         EVENT_SYSTEM_CAPTURESTART => on_button(root).is_some_and(|b| tell(b, id(root))),
         EVENT_SYSTEM_CAPTUREEND => tell(LET_GO, id(root)),
         EVENT_SYSTEM_MINIMIZESTART => tell(MINIMISED, id(h)),
@@ -752,7 +922,12 @@ unsafe extern "system" fn heard(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, ch
 
 fn run() {
     unsafe {
-        for (a, b) in [(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTUREEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART), (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE)] {
+        for (a, b) in [
+            (EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTUREEND),
+            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART),
+            (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
+            (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+        ] {
             SetWinEventHook(a, b, None, Some(heard), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
         let mut scene = Scene::default();
@@ -760,6 +935,7 @@ fn run() {
         // Makes the queue, so nothing sent from now on gets lost.
         let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);
         THREAD.store(GetCurrentThreadId(), Relaxed);
+        scene.hear(CHANGED, 0);
         loop {
             // With nothing to show it sleeps.
             if scene.quiet() && !GetMessageW(&mut m, None, 0, 0).as_bool() {
@@ -767,8 +943,10 @@ fn run() {
             }
             let mut got = scene.quiet() || PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool();
             while got {
-                if m.hwnd.is_invalid() && (PRESSED..=CLOSE).contains(&m.message) {
+                if m.hwnd.is_invalid() && (PRESSED..=FRONT).contains(&m.message) {
                     scene.hear(m.message, m.lParam.0);
+                } else if m.message == WM_TIMER && m.hwnd.is_invalid() {
+                    scene.look();
                 } else {
                     DispatchMessageW(&m);
                 }
@@ -824,7 +1002,7 @@ mod tests {
             let w = FindWindowW(None, w!("genie-test")).unwrap();
             let h = id(w);
             icons(&[(h, [900, 1000, 944, 1044])]);
-            set(Duration::from_millis(380), Some(Way::Genie), false);
+            set(Duration::from_millis(380), Some(Way::Genie), false, Closing::Windows);
             wait(200);
             let iconic = || IsIconic(w).as_bool();
             let stages = || {
@@ -887,7 +1065,7 @@ mod tests {
             // The last one has no icon.
             icons(&[(id(all[0]), [900, 1390, 944, 1434]), (id(all[1]), [960, 1390, 1004, 1434])]);
             let way = std::env::var("WAY").map_or(Way::Genie, |w| if w == "swirl" { Way::Swirl } else { Way::Shrink });
-            set(Duration::from_millis(380), Some(way), false);
+            set(Duration::from_millis(380), Some(way), false, Closing::Windows);
             wait(300);
             let order = || -> Vec<isize> { wins::Lister::default().list().iter().filter(|w| w.title.starts_with("genie-test")).map(|w| w.hwnd).collect() };
             let iconic = || all.iter().filter(|w| IsIconic(**w).as_bool()).count();
@@ -922,7 +1100,7 @@ mod tests {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             homes(vec![("test".into(), std::env::var("SMOOTH_EXE").unwrap(), [900, 1390, 944, 1434])]);
-            set(Duration::from_millis(380), Some(Way::Genie), true);
+            set(Duration::from_millis(380), Some(Way::Genie), true, if std::env::var("CLOSING").is_ok() { Closing::Fade } else { Closing::Dust });
             for _ in 0..70 {
                 if let Ok(w) = FindWindowW(None, w!("genie-close")) {
                     std::thread::sleep(Duration::from_millis(1500));
@@ -944,7 +1122,7 @@ mod tests {
             let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let h = id(FindWindowW(None, &HSTRING::from(std::env::var("SMOOTH_WINDOW").unwrap())).unwrap());
             icons(&[(h, [900, 1390, 944, 1434])]);
-            set(Duration::from_millis(380), Some(Way::Genie), false);
+            set(Duration::from_millis(380), Some(Way::Genie), false, Closing::Windows);
             std::thread::sleep(Duration::from_millis(300));
             let was = seen(h);
             for _ in 0..3 {

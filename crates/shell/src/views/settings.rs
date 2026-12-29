@@ -264,11 +264,14 @@ fn rows(l: &mut List, p: Page) {
                     said("Shrink", "Уменьшение") => Minimise::Shrink,
                     said("Swirl", "Воронка") => Minimise::Swirl),
             );
-            l.toggle(
-                said("Opening and closing windows", "Открытие и закрытие окон"),
-                said("New ones come out of their icons, closed ones fade", "Новое окно вырастает из значка, закрытое тает"),
-                cfg.look.opening,
-                |c| c.look.opening ^= true,
+            l.toggle(said("Opening windows", "Открытие окон"), said("New ones come out of their icons", "Новое окно вырастает из своего значка"), cfg.look.opening, |c| c.look.opening ^= true);
+            l.pick(
+                said("Closing windows", "Закрытие окон"),
+                "",
+                picks!(cfg.look.closing, look.closing;
+                    said("As in Windows", "Как в Windows") => Closing::Windows,
+                    said("Fade", "Таяние") => Closing::Fade,
+                    said("To dust", "В пыль") => Closing::Dust),
             );
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);

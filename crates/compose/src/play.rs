@@ -58,6 +58,29 @@ impl Carrier {
         scale(&self.visual, None, to.scale, on, after)?;
         fade(&self.visual, None, 0.0, time, after)
     }
+    /// Go there as it came, only backwards: a little swing the other way, slowly at first, and seen nearly to the end.
+    pub fn retire(&self, to: Away, time: Duration) -> Result<()> {
+        if time.is_zero() {
+            return self.leave(to, None, time, time);
+        }
+        self.gone.set(Some(Instant::now() + time));
+        let c = self.visual.Compositor()?;
+        let swing = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.3, Y: 0.0 }, Vector2 { X: 0.5, Y: 1.0 })?;
+        let fall = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.55, Y: 0.0 }, Vector2 { X: 0.85, Y: 0.6 })?;
+        let run = |name: &HSTRING, keys: [(f32, f32, &CubicBezierEasingFunction); 2]| -> Result<()> {
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            for (t, x, e) in keys {
+                a.InsertKeyFrameWithEasingFunction(t, x, e)?;
+            }
+            a.SetDuration(span(time))?;
+            self.visual.StartAnimation(name, &a)
+        };
+        run(h!("Offset.X"), [(0.3, 0.0, &swing), (1.0, to.x, &fall)])?;
+        run(h!("Offset.Y"), [(0.3, -to.y * 0.08, &swing), (1.0, to.y, &fall)])?;
+        run(h!("Scale.X"), [(0.3, 1.04, &swing), (1.0, to.scale, &fall)])?;
+        run(h!("Scale.Y"), [(0.3, 1.04, &swing), (1.0, to.scale, &fall)])?;
+        run(h!("Opacity"), [(0.65, 1.0, &swing), (1.0, 0.0, &fall)])
+    }
 }
 
 /// Leave the ground and land again, `up` pixels high, squashed a little on both occasions.
