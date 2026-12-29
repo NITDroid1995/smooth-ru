@@ -46,6 +46,52 @@ pub fn bends(window: Rect, icon: Rect, t: f32, n: usize) -> Vec<Bend> {
     let at = |i: usize| cut(window, icon, t, i as f32 / n as f32);
     (0..n).map(|i| Bend { top: at(i), bottom: at(i + 1) }).collect()
 }
+/// How a window gets into its icon.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Way {
+    /// Poured into it.
+    #[default]
+    Genie,
+    /// Shrinking on a straight line.
+    Shrink,
+    /// Sucked in, turning.
+    Swirl,
+    /// Not at all: it fades where it is, for one that is closed.
+    Fade,
+}
+/// A window that is closed fades in Windows too. Ours covers that at first, or both would be seen.
+fn late(t: f32) -> f32 {
+    ((t - 0.3) / 0.7).max(0.0)
+}
+/// The whole picture as one rectangle at `t`, and how far it is turned, in radians.
+fn whole(way: Way, window: Rect, icon: Rect, t: f32) -> (Rect, f32) {
+    let between = |k: f32| rect(mix(window.x, icon.x, k), mix(window.y, icon.y, k), mix(window.w, icon.w, k), mix(window.h, icon.h, k));
+    match way {
+        Way::Fade => {
+            let k = 1.0 - 0.22 * soft(late(t));
+            (window.center(window.w * k, window.h * k), 0.0)
+        }
+        // It turns the faster the smaller it is, as water does in a drain.
+        Way::Swirl => (between(1.0 - (1.0 - soft(t)).powf(1.6)), t * t * 1.5 * std::f32::consts::TAU),
+        _ => (between(soft(t)), 0.0),
+    }
+}
+fn even(r: Rect, n: usize) -> Vec<Bend> {
+    let at = |i: usize| (r.y + r.h * i as f32 / n as f32, r.x, r.right());
+    (0..n).map(|i| Bend { top: at(i), bottom: at(i + 1) }).collect()
+}
+/// Turned around a point, after everything else has happened to it.
+fn turned(m: Matrix4x4, by: f32, (x, y): (f32, f32)) -> Matrix4x4 {
+    if by == 0.0 {
+        return m;
+    }
+    let (s, c) = by.sin_cos();
+    // Where the middle has to go so that it stays; it counts as often as the last column says.
+    let (dx, dy) = (x - x * c + y * s, y - x * s - y * c);
+    let row = |a: f32, b: f32, w: f32| (a * c - b * s + w * dx, a * s + b * c + w * dy);
+    let (r1, r2, r4) = (row(m.M11, m.M12, m.M14), row(m.M21, m.M22, m.M24), row(m.M41, m.M42, m.M44));
+    Matrix4x4 { M11: r1.0, M12: r1.1, M21: r2.0, M22: r2.1, M41: r4.0, M42: r4.1, ..m }
+}
 /// It thins out only when it is almost in.
 pub fn opacity(t: f32) -> f32 {
     1.0 - soft((t - 0.86) / 0.14)
@@ -155,15 +201,18 @@ impl Genie {
         self.size
     }
     /// Show it `t` of its way from the window into the icon; both in pixels of our window.
-    pub fn at(&self, window: Rect, icon: Rect, t: f32) -> bool {
+    pub fn at(&self, way: Way, window: Rect, icon: Rect, t: f32) -> bool {
         let n = self.strips.len();
+        let (all, by) = whole(way, window, icon, t);
+        let bends = if way == Way::Genie { bends(window, icon, t, n) } else { even(all, n) };
+        let thin = if way == Way::Fade { 1.0 - soft(late(t)) } else { opacity(t) };
         let set = || -> Result<()> {
-            for (s, b) in self.strips.iter().zip(bends(window, icon, t, n)) {
-                let m = matrix(b, self.size.0, s.from, s.to);
+            for (s, b) in self.strips.iter().zip(&bends) {
+                let m = turned(matrix(*b, self.size.0, s.from, s.to), by, (all.cx(), all.cy()));
                 unsafe { s.bend.SetMatrix(&m)? };
             }
             unsafe {
-                self.fade.SetOpacity2(opacity(t))?;
+                self.fade.SetOpacity2(thin)?;
                 self.tree.dev.Commit()
             }
         };
@@ -212,6 +261,24 @@ mod tests {
                 assert!(all.iter().all(|b| b.bottom.0 >= b.top.0 - 0.01 && b.top.2 > b.top.1), "{i}");
             }
         }
+    }
+    #[test]
+    fn every_way_leads_from_the_window_into_the_icon() {
+        for way in [Way::Shrink, Way::Swirl] {
+            assert_eq!(whole(way, WINDOW, ICON, 0.0), (WINDOW, 0.0));
+            assert_eq!(whole(way, WINDOW, ICON, 1.0).0, ICON);
+        }
+        let (r, by) = whole(Way::Fade, WINDOW, ICON, 1.0);
+        assert!(by == 0.0 && (r.cx() - WINDOW.cx()).abs() < 0.1 && r.w < WINDOW.w);
+    }
+    #[test]
+    fn turning_keeps_the_middle_and_the_distances() {
+        let m = matrix(Bend { top: (100.0, 200.0, 1200.0), bottom: (125.0, 200.0, 1200.0) }, 1000.0, 0.0, 25.0);
+        let to = |m: &Matrix4x4, x: f32, y: f32| (x * m.M11 + y * m.M21 + m.M41, x * m.M12 + y * m.M22 + m.M42);
+        let c = (700.0, 450.0);
+        let q = turned(m, std::f32::consts::FRAC_PI_2, c);
+        let (a, b) = (to(&m, 300.0, 10.0), to(&q, 300.0, 10.0));
+        assert!((b.0 - (c.0 - (a.1 - c.1))).abs() < 0.01 && (b.1 - (c.1 + (a.0 - c.0))).abs() < 0.01, "{a:?} {b:?}");
     }
     #[test]
     fn a_strip_lands_on_its_corners() {

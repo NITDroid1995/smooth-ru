@@ -3,14 +3,18 @@
 //! Windows has a movement of its own for that. It can be switched off for a window, but only before it begins, so this
 //! happens at the last moment: when the button to minimise is pressed (it acts when it is let go), or when Smooth itself
 //! is about to minimise a window. Whatever goes another way moves as it always has.
+//!
+//! A new window cannot be kept from being seen, so what was behind it is held still over it until it has come out of its
+//! icon. One that is closed leaves nothing to draw, so it is photographed when its button is pressed. In both cases the
+//! movement of Windows stays on: it begins and ends with next to nothing to see, which hides that we are a little late.
 use crate::win;
-use smooth_compose::genie::{mouth, Genie};
+use smooth_compose::genie::{mouth, Genie, Way};
 use smooth_core::{rect, Rect};
 use smooth_platform::util::{hwnd, id};
 use smooth_platform::wins;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -24,16 +28,30 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// The thread that does it, once it is there.
 static THREAD: AtomicU32 = AtomicU32::new(0);
-/// How long one takes in milliseconds; 0 when it is switched off.
+/// How long one takes in milliseconds; 0 when nothing in Windows is to move.
 static TIME: AtomicU32 = AtomicU32::new(0);
+/// How they are minimised; `None` leaves it to Windows.
+static WAY: Mutex<Option<Way>> = Mutex::new(None);
+/// Also those that are opened and closed.
+static OPENS: AtomicBool = AtomicBool::new(false);
 /// The windows with their icons, in pixels of the desktop: left, top, right, bottom.
 static ICONS: Mutex<Vec<(isize, [i16; 4])>> = Mutex::new(Vec::new());
+
+/// The apps on the bar: id, program, and icon.
+static HOMES: Mutex<Vec<(String, String, [i16; 4])>> = Mutex::new(Vec::new());
 
 const PRESSED: u32 = WM_APP + 1;
 const LET_GO: u32 = WM_APP + 2;
 const MINIMISED: u32 = WM_APP + 3;
 const AWAY: u32 = WM_APP + 4;
 const BACK: u32 = WM_APP + 5;
+/// All of them, or all of them back.
+const DESK: u32 = WM_APP + 6;
+const SHOWN: u32 = WM_APP + 7;
+const GONE: u32 = WM_APP + 8;
+/// The button to close is down.
+const CLOSING: u32 = WM_APP + 9;
+const CLOSE: u32 = WM_APP + 10;
 
 pub fn icons(all: &[(isize, [i16; 4])]) {
     if let Ok(mut i) = ICONS.lock() {
@@ -41,8 +59,21 @@ pub fn icons(all: &[(isize, [i16; 4])]) {
         i.extend_from_slice(all);
     }
 }
-/// No time at all switches it off.
-pub fn set(time: Duration) {
+pub fn homes(all: Vec<(String, String, [i16; 4])>) {
+    if let Ok(mut h) = HOMES.lock() {
+        *h = all;
+    }
+}
+fn way() -> Option<Way> {
+    WAY.lock().ok().and_then(|w| *w).filter(|_| TIME.load(Relaxed) != 0)
+}
+/// No time at all switches everything off.
+pub fn set(time: Duration, way: Option<Way>, opens: bool) {
+    let time = if way.is_some() || opens { time } else { Duration::ZERO };
+    if let Ok(mut w) = WAY.lock() {
+        *w = way;
+    }
+    OPENS.store(opens, Relaxed);
     TIME.store(time.as_millis() as u32, Relaxed);
     static ONCE: std::sync::Once = std::sync::Once::new();
     if !time.is_zero() {
@@ -58,16 +89,26 @@ fn icon(h: isize) -> Option<Rect> {
     (r > l && b > t).then(|| rect(l, t, r - l, b - t))
 }
 pub fn minimize(h: isize) {
-    if icon(h).is_none() || !tell(AWAY, h) {
+    if way().is_none() || icon(h).is_none() || !tell(AWAY, h) {
         wins::minimize(h);
     }
 }
 /// Bring a window to the front, out of its icon if it is there.
 pub fn activate(h: isize) {
     let minimised = unsafe { IsIconic(hwnd(h)).as_bool() };
-    if !minimised || icon(h).is_none() || !tell(BACK, h) {
+    if !minimised || way().is_none() || icon(h).is_none() || !tell(BACK, h) {
         wins::activate(h);
     }
+}
+pub fn close(h: isize) {
+    // Only of the one in front it is certain that nothing lies over it.
+    if !OPENS.load(Relaxed) || wins::root_owner(wins::foreground()) != h || !tell(CLOSE, h) {
+        wins::close(h);
+    }
+}
+/// Minimise all windows, or bring those back. `false` if somebody else has to.
+pub fn desktop() -> bool {
+    way().is_some() && tell(DESK, 0)
 }
 
 /// Windows' own movement of this window. `false` when it is not ours to decide.
@@ -169,6 +210,11 @@ enum Step {
     Ready(Instant),
     Away,
     Back,
+    /// Back, but the others are not yet.
+    There,
+    /// New, on its way out of its icon.
+    Opening,
+    Closing,
     /// The window itself has been told to come back, and a still picture lies over it until it is there.
     Landing(Instant),
     /// It is there since then.
@@ -177,10 +223,16 @@ enum Step {
 
 struct Play {
     h: isize,
+    way: Way,
     // Before the stage: it takes its pictures off it.
     genie: Genie,
     _stage: Stage,
+    /// Over the window; what was behind it while it opens; the photograph of one that is closed.
     still: Option<Stage>,
+    /// It waits until then.
+    from: Instant,
+    /// One of many that come back together.
+    party: bool,
     /// The corner of the stage on the desktop.
     corner: (f32, f32),
     window: Rect,
@@ -193,6 +245,7 @@ struct Play {
 
 impl Play {
     fn new(h: isize, back: bool) -> Option<Play> {
+        let way = way()?;
         let icon = icon(h)?;
         let open = if back { None } else { Some(seen(h)?) };
         let (m, _) = monitor(h)?;
@@ -216,17 +269,80 @@ impl Play {
         let here = |r: Rect| r.offset(-all.x, -all.y);
         let now = Instant::now();
         let step = if back { Step::Back } else { Step::Ready(now + Duration::from_secs(4)) };
-        let p = Play { h, genie, _stage: stage, still: None, corner: (all.x, all.y), window: here(window), icon: mouth(here(icon)), t: back as u8 as f32, step, last: now };
-        p.genie.at(p.window, p.icon, p.t).then_some(p)
+        let p =
+            Play { h, way, genie, _stage: stage, still: None, from: now, party: false, corner: (all.x, all.y), window: here(window), icon: mouth(here(icon)), t: back as u8 as f32, step, last: now };
+        p.genie.at(way, p.window, p.icon, p.t).then_some(p)
+    }
+    /// A window that has just been shown.
+    fn opens(h: isize) -> Option<Play> {
+        let w = hwnd(h);
+        let (style, ex) = unsafe { (GetWindowLongW(w, GWL_STYLE) as u32, GetWindowLongW(w, GWL_EXSTYLE) as u32) };
+        if style & (WS_THICKFRAME | WS_MINIMIZEBOX).0 == 0 || ex & WS_EX_TOPMOST.0 != 0 || unsafe { IsIconic(w).as_bool() } {
+            return None;
+        }
+        let window = seen(h).filter(|r| r.w >= 200.0 && r.h >= 120.0)?;
+        let (aumid, exe) = wins::who(h)?;
+        let icon = icon(h).or_else(|| home(&aumid, &exe))?;
+        let (m, _) = monitor(h)?;
+        // With the room for its shadow, which would be seen around nothing.
+        let around = 48.0;
+        let (l, t) = ((window.x - around).max(m.x), (window.y - around).max(m.y));
+        let (r, b) = ((window.right() + around).min(m.right()), (window.bottom() + around).min(m.bottom()));
+        let behind = Stage(win::still(l as i32, t as i32, (r - l) as i32, (b - t) as i32, false)?);
+        let (l, t) = (m.x.min(icon.x), m.y.min(icon.y));
+        let all = rect(l, t, m.right().max(icon.right()) - l, m.bottom().max(icon.bottom()) - t);
+        let stage = Stage(win::stage(all.x as i32, all.y as i32, all.w as i32, all.h as i32)?);
+        // Windows may not have drawn it yet.
+        let genie = (0..6).find_map(|_| {
+            let g = Genie::new(stage.0, h, |size| edges(h, size)).filter(|g| (g.size().0 - window.w).abs() < 3.0 && (g.size().1 - window.h).abs() < 3.0);
+            if g.is_none() {
+                let _ = unsafe { DwmFlush() };
+            }
+            g
+        })?;
+        let now = Instant::now();
+        let here = |r: Rect| r.offset(-all.x, -all.y);
+        let way = way().unwrap_or(Way::Shrink);
+        let p = Play {
+            h,
+            way,
+            genie,
+            _stage: stage,
+            still: Some(behind),
+            from: now,
+            party: false,
+            corner: (all.x, all.y),
+            window: here(window),
+            icon: mouth(here(icon)),
+            t: 1.0,
+            step: Step::Opening,
+            last: now,
+        };
+        p.genie.at(way, p.window, p.icon, 1.0).then_some(p)
+    }
+    /// Let the photograph of a window that is gone fade.
+    fn closes(s: Snap) -> Option<Play> {
+        let r = s.window;
+        let stage = Stage(win::stage(r.x as i32, r.y as i32, r.w as i32, r.h as i32)?);
+        let genie = Genie::new(stage.0, s.picture.0, |_| (0.0, 0.0))?;
+        let now = Instant::now();
+        let window = rect(0.0, 0.0, r.w, r.h);
+        let p =
+            Play { h: s.h, way: Way::Fade, genie, _stage: stage, still: Some(s.picture), from: now, party: false, corner: (r.x, r.y), window, icon: window, t: 0.0, step: Step::Closing, last: now };
+        p.genie.at(p.way, window, window, 0.0).then_some(p)
+    }
+    fn draw(&self) -> bool {
+        self.genie.at(self.way, self.window, self.icon, self.t)
     }
     /// Put a still picture over the window, just as it is on the screen now.
     fn hold(&mut self) {
-        self.genie.at(self.window, self.icon, 0.0);
+        self.t = 0.0;
+        self.draw();
         let r = self.window.offset(self.corner.0, self.corner.1);
         unsafe {
             // What was drawn last is surely on the screen after the second one.
             let _ = DwmFlush().and_then(|_| DwmFlush());
-            self.still = win::still(r.x as i32, r.y as i32, r.w as i32, r.h as i32).map(Stage);
+            self.still = win::still(r.x as i32, r.y as i32, r.w as i32, r.h as i32, false).map(Stage);
             let _ = DwmFlush();
         }
     }
@@ -236,9 +352,27 @@ impl Play {
         // A hiccup of the computer must not make it jump.
         let by = (now - self.last).as_secs_f32().min(0.034) / time;
         self.last = now;
+        if now < self.from {
+            return true;
+        }
         let iconic = unsafe { IsIconic(hwnd(self.h)).as_bool() };
         match self.step {
+            Step::Closing => {
+                self.t = (self.t + by * 1.35).min(1.0);
+                if self.t >= 1.0 {
+                    return false;
+                }
+            }
             _ if !wins::exists(self.h) => return false,
+            Step::Opening => {
+                self.t = (self.t - by).max(0.0);
+                // It is there, or it has gone somewhere else on its own.
+                let place = self.window.offset(self.corner.0, self.corner.1);
+                if self.t <= 0.0 || iconic || seen(self.h) != Some(place) {
+                    return false;
+                }
+            }
+            Step::There => return true,
             Step::Ready(until) => return now < until,
             Step::Away => {
                 self.t = (self.t + by).min(1.0);
@@ -248,7 +382,9 @@ impl Play {
             }
             Step::Back => {
                 self.t = (self.t - by).max(0.0);
-                if self.t <= 0.0 {
+                if self.t <= 0.0 && self.party {
+                    self.step = Step::There;
+                } else if self.t <= 0.0 {
                     self.hold();
                     wins::activate(self.h);
                     self.step = Step::Landing(now + Duration::from_millis(700));
@@ -279,7 +415,7 @@ impl Play {
                 }
             }
         }
-        self.genie.at(self.window, self.icon, self.t)
+        self.draw()
     }
 }
 impl Drop for Play {
@@ -289,11 +425,218 @@ impl Drop for Play {
     }
 }
 
+/// The icon of the app a new window belongs to. One that is not on the bar yet gets its icon after the last.
+fn home(aumid: &str, exe: &str) -> Option<Rect> {
+    let all = HOMES.lock().ok()?;
+    let apps: Vec<(&str, &str)> = all.iter().map(|a| (a.0.as_str(), a.1.as_str())).collect();
+    let i = smooth_core::tasks::match_app(aumid, exe, &apps).or_else(|| apps.iter().position(|a| a.0.eq_ignore_ascii_case(exe)));
+    let r = of4(all[i.unwrap_or(all.len().checked_sub(1)?)].2);
+    (r.w > 0.0 && r.h > 0.0).then(|| if i.is_some() { r } else { r.offset(r.w / 2.0, 0.0) })
+}
+fn of4(p: [i16; 4]) -> Rect {
+    let [l, t, r, b] = p.map(f32::from);
+    rect(l, t, r - l, b - t)
+}
+
+/// A window whose button to close is down, as it looked then.
+struct Snap {
+    h: isize,
+    window: Rect,
+    picture: Stage,
+    until: Instant,
+}
+impl Snap {
+    fn take(h: isize) -> Option<Snap> {
+        let r = seen(h)?;
+        let picture = Stage(win::still(r.x as i32, r.y as i32, r.w as i32, r.h as i32, true)?);
+        Some(Snap { h, window: r, picture, until: Instant::now() + Duration::from_secs(4) })
+    }
+}
+
+/// Many windows have been told to come back at once, and one still picture lies over all of them.
+struct Cover {
+    still: Stage,
+    /// From the front to the back.
+    all: Vec<isize>,
+    _plays: Vec<Play>,
+    until: Instant,
+    since: Option<Instant>,
+}
+impl Cover {
+    fn lift(plays: Vec<Play>, all: Vec<isize>) -> Option<Cover> {
+        let mut r: Option<Rect> = None;
+        for p in &plays {
+            let w = p.window.offset(p.corner.0, p.corner.1);
+            r = Some(r.map_or(w, |r| {
+                let (l, t) = (r.x.min(w.x), r.y.min(w.y));
+                rect(l, t, r.right().max(w.right()) - l, r.bottom().max(w.bottom()) - t)
+            }));
+        }
+        let r = r?;
+        unsafe {
+            let _ = DwmFlush().and_then(|_| DwmFlush());
+            let still = Stage(win::still(r.x as i32, r.y as i32, r.w as i32, r.h as i32, false)?);
+            let _ = DwmFlush();
+            let mut c = Cover { still, all, _plays: plays, until: Instant::now() + Duration::from_millis(900), since: None };
+            for p in &mut c._plays {
+                p.t = 1.0;
+                p.draw();
+            }
+            for h in c.all.iter().rev() {
+                wins::activate(*h);
+            }
+            Some(c)
+        }
+    }
+    /// `false` when it is over.
+    fn go(&mut self, now: Instant) -> bool {
+        let Some(since) = self.since else {
+            let away = self.all.iter().any(|h| wins::exists(*h) && unsafe { IsIconic(hwnd(*h)).as_bool() });
+            win::under_bar(self.still.0);
+            if !away || now >= self.until {
+                // Every program has answered in its own time, so the order may not be the one it was.
+                for h in self.all.iter().rev() {
+                    let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+                    let _ = unsafe { SetWindowPos(hwnd(*h), Some(HWND_TOP), 0, 0, 0, 0, how) };
+                }
+                if let Some(h) = self.all.first() {
+                    wins::front(*h);
+                }
+                self.since = Some(now);
+            }
+            return true;
+        };
+        let gone = now - since;
+        if gone > COVERED {
+            win::thin(self.still.0, 1.0 - (gone - COVERED).as_secs_f32() / THINS.as_secs_f32());
+        }
+        gone < COVERED + THINS
+    }
+}
+
+#[derive(Default)]
+struct Scene {
+    all: Vec<Play>,
+    /// What Win+D has put away, from the front to the back.
+    away: Vec<isize>,
+    lister: wins::Lister,
+    snap: Option<Snap>,
+    cover: Option<Cover>,
+}
+/// One after the other, but all of them soon.
+fn queue(n: usize) -> impl Fn(usize) -> Duration {
+    let step = if n > 1 { (260 / (n as u64 - 1)).min(55) } else { 0 };
+    move |i| Duration::from_millis(step * i as u64)
+}
+impl Scene {
+    fn quiet(&self) -> bool {
+        self.all.is_empty() && self.snap.is_none() && self.cover.is_none()
+    }
+    fn hear(&mut self, what: u32, h: isize) {
+        match what {
+            DESK => return self.desk(),
+            SHOWN => {
+                // It may be one of those that are on their way.
+                if !self.all.iter().any(|p| p.h == h) && self.cover.is_none() {
+                    self.all.extend(Play::opens(h));
+                }
+                return;
+            }
+            CLOSING => return self.snap = Snap::take(h),
+            CLOSE => {
+                self.snap = Snap::take(h);
+                return wins::close(h);
+            }
+            GONE => {
+                if let Some(s) = self.snap.take_if(|s| s.h == h) {
+                    self.all.retain(|p| p.h != h);
+                    self.all.extend(Play::closes(s));
+                }
+                return;
+            }
+            AWAY | PRESSED => self.cover = None,
+            _ => {}
+        }
+        hear(&mut self.all, what, h)
+    }
+    fn desk(&mut self) {
+        self.cover = None;
+        self.all.retain(|p| matches!(p.step, Step::Away | Step::Back | Step::There));
+        let now = Instant::now();
+        // Changed their mind before the windows were there.
+        let back: Vec<isize> = self.all.iter().filter(|p| p.party).map(|p| p.h).collect();
+        if !back.is_empty() {
+            self.away.retain(|h| wins::exists(*h));
+            for p in self.all.iter_mut().filter(|p| p.party) {
+                (p.step, p.party, p.from) = (Step::Away, false, now);
+            }
+            return;
+        }
+        let open: Vec<isize> = self.lister.list().into_iter().filter(|w| !w.minimized && (cfg!(not(test)) || w.title.starts_with("genie-test"))).map(|w| w.hwnd).collect();
+        if open.is_empty() {
+            // From the back to the front, so that they lie over each other as they will.
+            self.away.retain(|h| wins::exists(*h) && unsafe { IsIconic(hwnd(*h)).as_bool() });
+            let wait = queue(self.away.len());
+            for (i, h) in self.away.iter().rev().enumerate() {
+                let at = self.all.iter().position(|p| p.h == *h);
+                let mut p = match at.map(|i| self.all.remove(i)) {
+                    Some(p) => p,
+                    None => match Play::new(*h, true) {
+                        Some(p) => p,
+                        None => continue,
+                    },
+                };
+                (p.step, p.party, p.from) = (Step::Back, true, now + wait(i));
+                self.all.push(p);
+            }
+            if !self.all.iter().any(|p| p.party) {
+                self.away.iter().rev().for_each(|h| wins::activate(*h));
+            }
+            return;
+        }
+        let wait = queue(open.len());
+        for (i, h) in open.iter().enumerate().rev() {
+            self.all.retain(|p| p.h != *h);
+            if let Some(mut p) = Play::new(*h, false) {
+                (p.step, p.from) = (Step::Away, now + wait(i));
+                self.all.push(p);
+            }
+        }
+        // All pictures have to be there before the windows go.
+        let _ = unsafe { DwmFlush() };
+        // The one in front last: each time it goes, Windows would bring the next one to the front.
+        open.iter().rev().for_each(|h| wins::minimize(*h));
+        if cfg!(not(test)) {
+            smooth_platform::util::foreground(unsafe { GetShellWindow() });
+        }
+        self.away = open;
+    }
+    fn go(&mut self, now: Instant) {
+        self.all.retain_mut(|p| p.go(now));
+        let party = || self.all.iter().filter(|p| p.party);
+        if party().next().is_some() && party().all(|p| p.step == Step::There) {
+            let (plays, rest) = std::mem::take(&mut self.all).into_iter().partition(|p| p.party);
+            self.all = rest;
+            let away = std::mem::take(&mut self.away);
+            self.cover = Cover::lift(plays, away.clone());
+            if self.cover.is_none() {
+                away.iter().rev().for_each(|h| wins::activate(*h));
+            }
+        }
+        if self.cover.as_mut().is_some_and(|c| !c.go(now)) {
+            self.cover = None;
+        }
+        // Not when the window is gone: that news may still be on its way to us.
+        self.snap.take_if(|s| now >= s.until);
+    }
+}
+
 fn hear(all: &mut Vec<Play>, what: u32, h: isize) {
     // One that is as good as back starts from the beginning.
     if what != MINIMISED && what != LET_GO {
         all.retain(|p| p.h != h || !matches!(p.step, Step::Settling(_)));
     }
+    all.retain(|p| p.h != h || !matches!(p.step, Step::Opening | Step::Closing));
     let at = all.iter().position(|p| p.h == h);
     match (what, at) {
         (PRESSED, None) => all.extend(Play::new(h, false)),
@@ -336,6 +679,7 @@ struct Title {
     hit: u32,
     min: Rect,
     max: Rect,
+    close: Rect,
 }
 impl Title {
     fn ask(root: HWND, p: POINT) -> Option<Title> {
@@ -348,7 +692,7 @@ impl Title {
         let mut t = TITLEBARINFOEX { cbSize: size_of::<TITLEBARINFOEX>() as u32, ..Default::default() };
         ask(WM_GETTITLEBARINFOEX, LPARAM(&mut t as *mut _ as isize));
         let scale = unsafe { GetDpiForWindow(root) }.max(96) as f32 / 96.0;
-        Some(Title { window: seen(id(root))?, scale, hit, min: of(t.rgrect[2]), max: of(t.rgrect[3]) })
+        Some(Title { window: seen(id(root))?, scale, hit, min: of(t.rgrect[2]), max: of(t.rgrect[3]), close: of(t.rgrect[5]) })
     }
     /// Windows 11 draws the buttons wider than `WM_NCHITTEST` believes: it calls the one to minimise a piece of the title,
     /// and the one beside it the button to minimise.
@@ -364,19 +708,42 @@ impl Title {
             _ => false,
         }
     }
+    /// To take one for it by mistake costs a photograph that nobody sees.
+    fn closes(&self, x: f32, y: f32) -> bool {
+        let far = (self.window.right() - x) / self.scale;
+        self.close.contains(x, y) || !self.max.contains(x, y) && self.hit == HTCLOSE || self.hit == HTCLIENT && y - self.window.y < 44.0 * self.scale && (0.0..50.0).contains(&far)
+    }
 }
-/// The button to minimise is under the pointer.
-fn on_button(root: HWND) -> bool {
+/// What the button under the pointer would do.
+fn on_button(root: HWND) -> Option<u32> {
     let mut p = POINT::default();
-    unsafe { GetCursorPos(&mut p) }.is_ok() && Title::ask(root, p).is_some_and(|t| t.minimises(p.x as f32, p.y as f32))
+    unsafe { GetCursorPos(&mut p) }.ok()?;
+    let (t, x, y) = (Title::ask(root, p)?, p.x as f32, p.y as f32);
+    if t.minimises(x, y) {
+        return (way().is_some() && icon(id(root)).is_some()).then_some(PRESSED);
+    }
+    (OPENS.load(Relaxed) && t.closes(x, y)).then_some(CLOSING)
 }
 unsafe extern "system" fn heard(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
     if h.is_invalid() || ev == EVENT_SYSTEM_MINIMIZESTART && (obj != OBJID_WINDOW.0 || child != 0) || TIME.load(Relaxed) == 0 {
         return;
     }
+    if (EVENT_OBJECT_DESTROY..=EVENT_OBJECT_HIDE).contains(&ev) {
+        if obj == OBJID_WINDOW.0 && child == 0 && OPENS.load(Relaxed) {
+            // Menus and the like come and go all the time.
+            let own = |h: HWND| unsafe { GetWindowLongW(h, GWL_STYLE) } as u32 & WS_CHILD.0 == 0;
+            match ev {
+                EVENT_OBJECT_SHOW if own(h) => tell(SHOWN, id(h)),
+                EVENT_OBJECT_HIDE if own(h) => tell(GONE, id(h)),
+                EVENT_OBJECT_DESTROY => tell(GONE, id(h)),
+                _ => false,
+            };
+        }
+        return;
+    }
     let root = unsafe { GetAncestor(h, GA_ROOT) };
     match ev {
-        EVENT_SYSTEM_CAPTURESTART if icon(id(root)).is_some() && on_button(root) => tell(PRESSED, id(root)),
+        EVENT_SYSTEM_CAPTURESTART => on_button(root).is_some_and(|b| tell(b, id(root))),
         EVENT_SYSTEM_CAPTUREEND => tell(LET_GO, id(root)),
         EVENT_SYSTEM_MINIMIZESTART => tell(MINIMISED, id(h)),
         _ => false,
@@ -385,31 +752,31 @@ unsafe extern "system" fn heard(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, ch
 
 fn run() {
     unsafe {
-        for (a, b) in [(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTUREEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART)] {
+        for (a, b) in [(EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTUREEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART), (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE)] {
             SetWinEventHook(a, b, None, Some(heard), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
-        let mut all: Vec<Play> = vec![];
+        let mut scene = Scene::default();
         let mut m = MSG::default();
         // Makes the queue, so nothing sent from now on gets lost.
         let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE);
         THREAD.store(GetCurrentThreadId(), Relaxed);
         loop {
             // With nothing to show it sleeps.
-            if all.is_empty() && !GetMessageW(&mut m, None, 0, 0).as_bool() {
+            if scene.quiet() && !GetMessageW(&mut m, None, 0, 0).as_bool() {
                 return;
             }
-            let mut got = all.is_empty() || PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool();
+            let mut got = scene.quiet() || PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool();
             while got {
-                if m.hwnd.is_invalid() && (PRESSED..=BACK).contains(&m.message) {
-                    hear(&mut all, m.message, m.lParam.0);
+                if m.hwnd.is_invalid() && (PRESSED..=CLOSE).contains(&m.message) {
+                    scene.hear(m.message, m.lParam.0);
                 } else {
                     DispatchMessageW(&m);
                 }
                 got = PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool();
             }
             let now = Instant::now();
-            all.retain_mut(|p| p.go(now));
-            if !all.is_empty() && DwmFlush().is_err() {
+            scene.go(now);
+            if !scene.quiet() && DwmFlush().is_err() {
                 std::thread::sleep(Duration::from_millis(8));
             }
         }
@@ -427,14 +794,23 @@ mod tests {
         assert_eq!(inside(outer, (300.0, 200.0)), outer, "a picture of another size says nothing about edges");
     }
     #[test]
+    fn a_new_window_finds_its_icon() {
+        assert_eq!(home("", r"C:\a.exe"), None);
+        homes(vec![("App.A".into(), r"C:\a.exe".into(), [100, 10, 140, 50]), (r"C:\b.exe".into(), r"C:\b.exe".into(), [150, 10, 190, 50])]);
+        assert_eq!(home("App.A", ""), Some(rect(100.0, 10.0, 40.0, 40.0)));
+        assert_eq!(home("", r"c:\B.exe"), Some(rect(150.0, 10.0, 40.0, 40.0)));
+        assert_eq!(home("", r"C:\new.exe"), Some(rect(170.0, 10.0, 40.0, 40.0)), "after the last");
+        homes(vec![]);
+    }
+    #[test]
     fn finds_the_button_to_minimise() {
         let window = rect(300.0, 200.0, 709.0, 482.0);
         let (min, max) = (rect(862.0, 201.0, 47.0, 29.0), rect(909.0, 201.0, 46.0, 29.0));
-        let at = |hit, x: f32| Title { window, scale: 1.0, hit, min, max }.minimises(x, 215.0);
+        let at = |hit, x: f32| Title { window, scale: 1.0, hit, min, max, close: Rect::default() }.minimises(x, 215.0);
         assert!(at(HTCAPTION, 885.0), "what Windows 11 says about its own button");
         assert!(!at(HTMINBUTTON, 930.0), "and about the one beside it");
         assert!(!at(HTCAPTION, 600.0), "to drag the window");
-        let own = |hit, x: f32| Title { window, scale: 1.0, hit, min: Rect::default(), max: Rect::default() }.minimises(x, 215.0);
+        let own = |hit, x: f32| Title { window, scale: 1.0, hit, min: Rect::default(), max: Rect::default(), close: Rect::default() }.minimises(x, 215.0);
         assert!(own(HTMINBUTTON, 885.0) && own(HTCLIENT, 885.0));
         assert!(!own(HTCLIENT, 990.0) && !own(HTCLIENT, 500.0), "the button to close, and tabs");
     }
@@ -448,7 +824,7 @@ mod tests {
             let w = FindWindowW(None, w!("genie-test")).unwrap();
             let h = id(w);
             icons(&[(h, [900, 1000, 944, 1044])]);
-            set(Duration::from_millis(380));
+            set(Duration::from_millis(380), Some(Way::Genie), false);
             wait(200);
             let iconic = || IsIconic(w).as_bool();
             let stages = || {
@@ -500,6 +876,66 @@ mod tests {
             assert!(!iconic() && stages() == 0, "nothing happened");
         }
     }
+    /// Needs three windows called `genie-test1` to `genie-test3`.
+    #[test]
+    #[ignore]
+    fn shows_the_desktop_and_brings_all_back() {
+        let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let all: Vec<HWND> = (1..=3).map(|i| FindWindowW(None, &HSTRING::from(format!("genie-test{i}"))).unwrap()).collect();
+            // The last one has no icon.
+            icons(&[(id(all[0]), [900, 1390, 944, 1434]), (id(all[1]), [960, 1390, 1004, 1434])]);
+            let way = std::env::var("WAY").map_or(Way::Genie, |w| if w == "swirl" { Way::Swirl } else { Way::Shrink });
+            set(Duration::from_millis(380), Some(way), false);
+            wait(300);
+            let order = || -> Vec<isize> { wins::Lister::default().list().iter().filter(|w| w.title.starts_with("genie-test")).map(|w| w.hwnd).collect() };
+            let iconic = || all.iter().filter(|w| IsIconic(**w).as_bool()).count();
+            let was = (order(), all.iter().map(|w| seen(id(*w))).collect::<Vec<_>>());
+            for _ in 0..2 {
+                assert!(desktop());
+                wait(900);
+                assert_eq!(iconic(), 3);
+                assert!(desktop());
+                wait(1700);
+                assert_eq!(iconic(), 0);
+                assert_eq!((order(), all.iter().map(|w| seen(id(*w))).collect::<Vec<_>>()), was);
+            }
+            // Another mind, half way there and half way back.
+            desktop();
+            wait(150);
+            desktop();
+            wait(150);
+            assert_eq!(iconic(), 3);
+            desktop();
+            wait(900);
+            assert_eq!(iconic(), 3);
+            desktop();
+            wait(1700);
+            assert_eq!((iconic(), order()), (0, was.0));
+        }
+    }
+    /// For somebody who watches the screen: windows of the program in `SMOOTH_EXE` come out of an icon and fade.
+    #[test]
+    #[ignore]
+    fn opens_and_closes() {
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            homes(vec![("test".into(), std::env::var("SMOOTH_EXE").unwrap(), [900, 1390, 944, 1434])]);
+            set(Duration::from_millis(380), Some(Way::Genie), true);
+            for _ in 0..70 {
+                if let Ok(w) = FindWindowW(None, w!("genie-close")) {
+                    std::thread::sleep(Duration::from_millis(1500));
+                    wins::front(id(w));
+                    std::thread::sleep(Duration::from_millis(300));
+                    close(id(w));
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            std::thread::sleep(Duration::from_millis(900));
+        }
+    }
     /// Minimises the window named in `SMOOTH_WINDOW` and brings it back, three times, for somebody who watches the screen.
     #[test]
     #[ignore]
@@ -508,7 +944,7 @@ mod tests {
             let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let h = id(FindWindowW(None, &HSTRING::from(std::env::var("SMOOTH_WINDOW").unwrap())).unwrap());
             icons(&[(h, [900, 1390, 944, 1434])]);
-            set(Duration::from_millis(380));
+            set(Duration::from_millis(380), Some(Way::Genie), false);
             std::thread::sleep(Duration::from_millis(300));
             let was = seen(h);
             for _ in 0..3 {
