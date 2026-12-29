@@ -61,9 +61,9 @@ const CHANGED: u32 = WM_APP + 11;
 /// Another window came to the front.
 const FRONT: u32 = WM_APP + 12;
 
-/// Programs made with the newer kits of Microsoft, Files among them. Their buttons belong to a window inside, and Windows
+/// Programs made with the newer kits of Microsoft, Files among them, and those in Java, such as IDEA. Their buttons belong to a window inside, and Windows
 /// tells nobody when one is pressed. While one of them can be seen, we look at the mouse ourselves.
-const SILENT: [&str; 5] = ["WinUIDesktopWin32WindowClass", "ApplicationFrameWindow", "CASCADIA_HOSTING_WINDOW_CLASS", "Notepad", "CabinetWClass"];
+const SILENT: [&str; 6] = ["WinUIDesktopWin32WindowClass", "ApplicationFrameWindow", "CASCADIA_HOSTING_WINDOW_CLASS", "Notepad", "CabinetWClass", "SunAwtFrame"];
 const LOOK: u32 = 15;
 
 pub fn icons(all: &[(isize, [i16; 4])]) {
