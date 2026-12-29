@@ -72,7 +72,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
-        let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
+        let s = ui.spot(a, &whole.0, super::radius(st, &What::Island(i), a.h), whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
@@ -453,8 +453,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.add(74.0, |ui, r| {
                 let r = r.inset(0.0, 5.0);
                 match &st.wallpaper {
-                    Some(b) => ui.p.image(b, r, r.h / 2.0, 1.0),
-                    None => ui.p.fill(r, r.h / 2.0, c.track),
+                    Some(b) => ui.p.image(b, r, (r.h / 2.0).min(st.cfg.bar.corners), 1.0),
+                    None => ui.p.fill(r, (r.h / 2.0).min(st.cfg.bar.corners), c.track),
                 }
             });
             f.gap(5.0);

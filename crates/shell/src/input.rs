@@ -557,6 +557,7 @@ impl App {
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::Corners => self.set(|c| c.bar.corners = (Bar::CORNERS_MAX * v).round()),
         }
     }
     fn slide_end(&mut self, s: &Slide) {
@@ -651,7 +652,7 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
-            What::Start => Some(Field::Search),
+            What::Start | What::Search => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Tasks(Tasks::Running) => Some(Field::Tasks),
             What::Archive if self.st.archive.as_ref().is_some_and(|a| a.ask.is_some()) => Some(Field::Secret),
@@ -807,7 +808,7 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = matches!(self.panel(), Some(What::Start | What::Search)) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             // Somebody has clicked on it, and now it has the keys itself.
@@ -1056,6 +1057,7 @@ impl App {
         match k {
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
+            Key::Spotlight => toggle(self, What::Search, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Language => self.layout_may_change(),
             Key::Glance => self.glance(),

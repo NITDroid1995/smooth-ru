@@ -1524,8 +1524,10 @@ impl App {
         keys::TASKS.store(on && g.tasks_key, Relaxed);
         keys::DESK.store(on && self.st.cfg.look.minimise != Minimise::Windows && !self.motion.pour().is_zero(), Relaxed);
         keys::GLANCE.store(on && g.glance_key, Relaxed);
+        // In a game Alt+Space belongs to the game.
+        keys::SPOTLIGHT.store(on && g.search_key, Relaxed);
         keys::HOST.store(self.host, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || g.tasks_key || g.glance_key || clips) {
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || g.tasks_key || g.glance_key || g.search_key || clips) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1573,7 +1575,7 @@ impl App {
         self.later(Tick::Apps, ms);
     }
     fn refresh_search(&mut self) {
-        if self.panel() != Some(&What::Start) {
+        if !matches!(self.panel(), Some(What::Start | What::Search)) {
             return;
         }
         let q = self.st.draft(Field::Search).to_string();
@@ -1850,7 +1852,7 @@ impl App {
             let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
-        if self.game && matches!(what, What::Start | What::Switcher) {
+        if self.game && matches!(what, What::Start | What::Search | What::Switcher) {
             if let Some(screen) = self.screen(monitor) {
                 screen.vanish(false);
             }
@@ -1901,12 +1903,12 @@ impl App {
         let watch = matches!(w, What::Quick(Quick::Sound));
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
-            What::Start => {
+            What::Start | What::Search => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
-                if self.st.cfg.search.recent {
+                if *w == What::Start && self.st.cfg.search.recent {
                     jobs::recent(&self.link);
                 }
             }

@@ -20,6 +20,8 @@ pub enum Key {
     Notifications,
     Tray,
     Search,
+    /// Alt+Space: the search in the middle of the screen.
+    Spotlight,
     /// Win+V: what was copied.
     Clips,
     /// Ctrl+Win+V: the volume of each app, and where the sound goes.
@@ -60,6 +62,7 @@ pub static CLOSING: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 /// Win+D and Win+Down are ours, so that the windows go into their icons.
 pub static DESK: AtomicBool = AtomicBool::new(false);
 pub static GLANCE: AtomicBool = AtomicBool::new(false);
+pub static SPOTLIGHT: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while a file is being looked at.
 pub static GLANCING: AtomicBool = AtomicBool::new(false);
 /// A window of the shell. Should it ever stop answering, Ctrl+Shift+Esc is the way out and goes to Windows.
@@ -147,6 +150,8 @@ struct On {
     /// A file is being looked at, and the list still has the keys.
     glancing: bool,
     switching: bool,
+    /// Alt+Space is ours and not the menu of the window in front.
+    spotlight: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
     deaf: bool,
@@ -319,6 +324,12 @@ impl Machine {
                 return Verdict { swallow: true, mask: false, key: (down && !was).then_some(k) };
             }
         }
+        let ctrl = self.down[VK_LCONTROL.0 as usize] || self.down[VK_RCONTROL.0 as usize];
+        if on.spotlight && v == VK_SPACE && self.alt && !self.win && !self.shift && !ctrl && !on.switching {
+            // Letting go of Alt must not open the menu of a window either.
+            self.alt_kept |= down;
+            return Verdict { swallow: true, mask: false, key: (down && !was).then_some(Key::Spotlight) };
+        }
         if on.switching && self.alt {
             self.alt_kept = true;
             return Verdict { swallow: true, mask: false, key: down.then_some(Key::SwitchKey(vk)) };
@@ -455,6 +466,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     sinks: down && k.vkCode as u16 == VK_DOWN.0 && DESK.load(Relaxed) && crate::wins::sinks(crate::wins::foreground()),
                     tasks: TASKS.load(Relaxed) && k.vkCode as u16 == VK_ESCAPE.0 && !crate::wins::hung(HOST.load(Relaxed)),
                     switching: SWITCHING.load(Relaxed),
+                    spotlight: SPOTLIGHT.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
                 };
@@ -541,8 +553,22 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On =
-        On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, tasks: true, desk: false, sinks: false, glance: false, glancing: false, switching: false, deaf: false };
+    const ALL: On = On {
+        win_only: false,
+        win: true,
+        alt_tab: true,
+        volume: true,
+        clips: true,
+        notes: true,
+        tasks: true,
+        desk: false,
+        sinks: false,
+        glance: false,
+        glancing: false,
+        switching: false,
+        spotlight: true,
+        deaf: false,
+    };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -592,6 +618,7 @@ mod tests {
             glance: false,
             glancing: false,
             switching: false,
+            spotlight: false,
             deaf: false,
         };
         for win in [LWIN, VK_RWIN.0] {
@@ -655,6 +682,7 @@ mod tests {
                 glance: false,
                 glancing: false,
                 switching: false,
+                spotlight: false,
                 deaf: false,
             };
             let mut m = Machine::default();
@@ -733,6 +761,26 @@ mod tests {
         let v = run(&mut m, &on, &[(TAB, false), (0x31, true), (ALT, false)]);
         assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::SwitchKey(0x31)) });
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
+    }
+    #[test]
+    fn alt_space_searches() {
+        const SPACE: u16 = VK_SPACE.0;
+        let press = [(ALT, true), (SPACE, true), (SPACE, true), (SPACE, false), (ALT, false)];
+        let v = run(&mut Machine::default(), &ALL, &press);
+        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::Spotlight) });
+        assert_eq!(v[2], Verdict { swallow: true, ..Default::default() }, "holding the key does not repeat");
+        assert!(v[3].swallow);
+        assert_eq!(v[4], Verdict { swallow: false, mask: true, key: None }, "no menu of the window afterwards");
+        // Switched off, and in games, it stays with Windows.
+        assert!(run(&mut Machine::default(), &On { spotlight: false, ..ALL }, &press).iter().all(|v| *v == Verdict::default()));
+        // With another key it is somebody else's shortcut; AltGr is Ctrl and Alt.
+        for with in [VK_LCONTROL.0, VK_LSHIFT.0, LWIN] {
+            let v = run(&mut Machine::default(), &ALL, &[(with, true), (ALT, true), (SPACE, true), (SPACE, false)]);
+            assert!(v.iter().all(|v| !v.swallow && v.key.is_none()));
+        }
+        // In the window switcher a space is part of what is typed.
+        let on = On { switching: true, ..ALL };
+        assert_eq!(run(&mut Machine::default(), &on, &press[..2])[1].key, Some(Key::SwitchKey(SPACE)));
     }
     #[test]
     fn releases_follow_their_presses() {
