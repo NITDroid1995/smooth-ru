@@ -68,11 +68,41 @@ pub fn read(json: &str) -> Option<Release> {
         sum: digest.strip_prefix("sha256:")?.into(),
         page: text(&v, "html_url"),
     };
-    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
-        && r.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/"))
-        && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
-    let whole = r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size);
-    (ours && whole).then_some(r)
+    (r.api.starts_with(&format!("https://api.github.com/repos/{REPO}/releases/assets/")) && sound(&r)).then_some(r)
+}
+fn sound(r: &Release) -> bool {
+    let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) && r.page.starts_with(&format!("https://github.com/{REPO}/releases/"));
+    ours && r.sum.len() == 64 && r.sum.bytes().all(|b| b.is_ascii_hexdigit()) && (1..=LARGEST).contains(&r.size)
+}
+
+/// GitHub answers programs only so many times in an hour, counted for all who share an address. Its pages for people know
+/// no such limit, and the same can be put together from them. This one leads to the newest release.
+pub fn newest_page() -> String {
+    format!("https://github.com/{REPO}/releases/latest")
+}
+/// The version whose page that is.
+pub fn version_of(page: &str) -> Option<Version> {
+    Version::parse(page.strip_prefix(&format!("https://github.com/{REPO}/releases/tag/v"))?)
+}
+/// The program, the list of sums and the changelog of a version.
+pub fn files(v: Version) -> [String; 3] {
+    let of = |f: &str| format!("https://github.com/{REPO}/releases/download/v{v}/{f}");
+    [of(FILE), of("SHA256SUMS.txt"), format!("https://raw.githubusercontent.com/{REPO}/v{v}/CHANGELOG.md")]
+}
+pub fn from_pages(version: Version, size: u64, sums: &str, changelog: &str) -> Option<Release> {
+    let sum = sums.lines().find_map(|l| l.split_once(char::is_whitespace).filter(|(_, f)| f.trim_start().trim_start_matches('*').trim_end() == FILE))?.0.to_lowercase();
+    let own = format!("{version}");
+    let lines = changelog.lines().skip_while(|l| l.strip_prefix("## ").map(str::trim) != Some(&own)).skip(1).take_while(|l| !l.starts_with("## "));
+    let r = Release {
+        version,
+        notes: notes(&lines.collect::<Vec<_>>().join("\n")),
+        url: files(version)[0].clone(),
+        api: String::new(),
+        size,
+        sum,
+        page: format!("https://github.com/{REPO}/releases/tag/v{version}"),
+    };
+    sound(&r).then_some(r)
 }
 
 /// The Markdown of a release as plain lines.
@@ -195,6 +225,24 @@ mod tests {
         assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/NITDroid1995/smooth-other/releases/download/v0.3.0/smooth.exe".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/NITDroid1995/smooth-ru/releases/download/v0.3.0/smooth.exe".into()), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
+    }
+    #[test]
+    fn from_the_pages_for_people() {
+        let v = version_of("https://github.com/NITDroid1995/smooth-ru/releases/tag/v0.3.0").unwrap();
+        assert_eq!(v, Version(0, 3, 0));
+        for bad in ["https://github.com/NITDroid1995/smooth-ru/releases", "https://github.com/NITDroid1995/smooth-other/releases/tag/v0.3.0", "https://github.com/login"] {
+            assert_eq!(version_of(bad), None, "{bad}");
+        }
+        let sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let log = "# Changes\n\n## 0.4.0\n\n- Later\n\n## 0.3.0\n\n### New\n\n- One\n\n## 0.2.0\n\n- Old\n";
+        let r = from_pages(v, 3_000_000, &format!("{sum}  smooth.exe\n"), log).unwrap();
+        assert_eq!((r.sum.as_str(), r.url.as_str()), (sum, "https://github.com/NITDroid1995/smooth-ru/releases/download/v0.3.0/smooth.exe"));
+        assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("One".into())]);
+        assert!(from_pages(v, 1, &format!("{sum} *smooth.exe\r\n"), "").is_some_and(|r| r.notes.is_empty()));
+        assert_eq!(from_pages(v, 1, &format!("{sum}  other-smooth.exe\n"), log), None);
+        assert_eq!(from_pages(v, 1, "<html>\n", log), None);
+        assert_eq!(from_pages(v, 1, "12  smooth.exe\n", log), None);
+        assert_eq!(from_pages(v, 0, &format!("{sum}  smooth.exe\n"), log), None);
     }
     #[test]
     fn told_once() {
