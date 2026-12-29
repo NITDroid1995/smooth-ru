@@ -30,7 +30,7 @@ fn main() -> Result<()> {
         SetLayeredWindowAttributes(win, COLORREF(0), 255, LWA_ALPHA)?;
         let _ = ShowWindow(win, SW_SHOWNOACTIVATE);
         let t0 = Instant::now();
-        let g = Genie::new(win.0 as _, src.0 as _, |_| ((q.left - r.left) as f32, (q.top - r.top) as f32)).expect("no picture");
+        let g = Genie::new(win.0 as _, src.0 as _, |(w, h)| smooth_shapes::rect((q.left - r.left) as f32, (q.top - r.top) as f32, w, h)).expect("no picture");
         println!("ready in {:?}; picture {:?}, window {}x{}, frame {}x{}", t0.elapsed(), g.size(), r.right - r.left, r.bottom - r.top, q.right - q.left, q.bottom - q.top);
         let window = rect(60.0, 60.0, (q.right - q.left) as f32, (q.bottom - q.top) as f32);
         let icon = rect(w as f32 * 0.7, h as f32 - 50.0, 44.0, 44.0);

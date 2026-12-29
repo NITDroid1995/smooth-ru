@@ -17,7 +17,7 @@ use smooth_platform::wins;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -172,6 +172,36 @@ fn will_be_seen(h: isize, picture: (f32, f32)) -> Option<Rect> {
     // Counted from the corner of the part that the taskbar leaves.
     Some(inside(of(p.rcNormalPosition).offset(work.x - whole.x, work.y - whole.y), picture))
 }
+/// What to show of the picture of a window.
+fn part(h: isize, picture: (f32, f32)) -> Rect {
+    static ELEVEN: LazyLock<bool> = LazyLock::new(smooth_platform::util::win11);
+    let w = hwnd(h);
+    let shown = if !unsafe { IsIconic(w).as_bool() } {
+        seen(h)
+    } else {
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        let large = unsafe { GetWindowPlacement(w, &mut p) }.is_ok() && p.flags.contains(WPF_RESTORETOMAXIMIZED);
+        if large {
+            monitor(h).map(|m| m.1)
+        } else {
+            None
+        }
+    };
+    cut(picture, edges(h, picture), shown.map(|r| (r.w, r.h)), *ELEVEN)
+}
+/// Windows 11 tells the size of a picture without the edges, and yet the picture begins with them. In Windows 10 it begins
+/// with what can be seen. Should the size be told with the edges, they are there to be cut off, whatever the Windows.
+fn cut(picture: (f32, f32), edges: (f32, f32), shown: Option<(f32, f32)>, eleven: bool) -> Rect {
+    if let Some(s) = shown {
+        let more = (picture.0 - s.0 - 2.0 * edges.0, picture.1 - s.1 - edges.1);
+        // Below there is an edge as wide as the one at the side, or as the one above.
+        if edges.0 > 2.0 && more.0.abs() <= 2.0 && (-2.0..=edges.0 + 2.0).contains(&more.1) {
+            return rect(edges.0, edges.1, s.0, s.1);
+        }
+    }
+    let (x, y) = if eleven { edges } else { (0.0, 0.0) };
+    rect(x, y, picture.0, picture.1)
+}
 /// How wide the edges are at the left and at the top that belong to a window and cannot be seen.
 fn edges(h: isize, picture: (f32, f32)) -> (f32, f32) {
     thread_local! {
@@ -281,7 +311,7 @@ impl Play {
         let (l, t) = (m.x.min(icon.x), m.y.min(icon.y));
         let all = rect(l, t, m.right().max(icon.right()) - l, m.bottom().max(icon.bottom()) - t);
         let stage = Stage(win::stage(all.x as i32, all.y as i32, all.w as i32, all.h as i32)?);
-        let genie = Genie::new(stage.0, h, |size| edges(h, size))?;
+        let genie = Genie::new(stage.0, h, |size| part(h, size))?;
         let size = genie.size();
         // What Windows keeps of some minimised windows is only their little title.
         if back && (size.0 < 100.0 || size.1 < 60.0) {
@@ -322,7 +352,7 @@ impl Play {
         let stage = Stage(win::stage(all.x as i32, all.y as i32, all.w as i32, all.h as i32)?);
         // Windows may not have drawn it yet.
         let genie = (0..6).find_map(|_| {
-            let g = Genie::new(stage.0, h, |size| edges(h, size)).filter(|g| (g.size().0 - window.w).abs() < 3.0 && (g.size().1 - window.h).abs() < 3.0);
+            let g = Genie::new(stage.0, h, |size| part(h, size)).filter(|g| (g.size().0 - window.w).abs() < 3.0 && (g.size().1 - window.h).abs() < 3.0);
             if g.is_none() {
                 let _ = unsafe { DwmFlush() };
             }
@@ -351,7 +381,7 @@ impl Play {
     /// Let the photograph of a window that is gone fade.
     fn closes(h: isize, r: Rect, picture: Stage) -> Option<Play> {
         let stage = Stage(win::stage(r.x as i32, r.y as i32, r.w as i32, r.h as i32)?);
-        let genie = Genie::new(stage.0, picture.0, |_| (0.0, 0.0))?;
+        let genie = Genie::new(stage.0, picture.0, |(w, h)| rect(0.0, 0.0, w, h))?;
         let now = Instant::now();
         let window = rect(0.0, 0.0, r.w, r.h);
         let p = Play { h, way: Way::Fade, genie, _stage: stage, still: Some(picture), from: now, party: false, corner: (r.x, r.y), window, icon: window, t: 0.0, step: Step::Closing, last: now };
@@ -972,6 +1002,18 @@ mod tests {
         assert_eq!(inside(outer, (300.0, 200.0)), outer, "a picture of another size says nothing about edges");
     }
     #[test]
+    fn each_windows_begins_its_pictures_elsewhere() {
+        let (large, e) = ((1920.0, 1080.0), (8.0, 8.0));
+        assert_eq!(cut(large, e, Some(large), true), rect(8.0, 8.0, 1920.0, 1080.0));
+        assert_eq!(cut(large, e, Some(large), false), rect(0.0, 0.0, 1920.0, 1080.0));
+        for eleven in [true, false] {
+            assert_eq!(cut((1936.0, 1096.0), e, Some(large), eleven), rect(8.0, 8.0, 1920.0, 1080.0), "told with its edges");
+            assert_eq!(cut((716.0, 489.0), (7.0, 0.0), Some((702.0, 482.0)), eleven), rect(7.0, 0.0, 702.0, 482.0));
+            assert_eq!(cut(large, (0.0, 0.0), Some(large), eleven), rect(0.0, 0.0, 1920.0, 1080.0), "one without edges");
+        }
+        assert_eq!(cut((702.0, 482.0), (7.0, 0.0), None, false), rect(0.0, 0.0, 702.0, 482.0));
+    }
+    #[test]
     fn a_new_window_finds_its_icon() {
         assert_eq!(home("", r"C:\a.exe"), None);
         homes(vec![("App.A".into(), r"C:\a.exe".into(), [100, 10, 140, 50]), (r"C:\b.exe".into(), r"C:\b.exe".into(), [150, 10, 190, 50])]);
@@ -1128,7 +1170,7 @@ mod tests {
             for _ in 0..3 {
                 minimize(h);
                 std::thread::sleep(Duration::from_millis(900));
-                let g = Genie::new(win::stage(0, 0, 10, 10).unwrap(), h, |_| (0.0, 0.0)).unwrap();
+                let g = Genie::new(win::stage(0, 0, 10, 10).unwrap(), h, |size| part(h, size)).unwrap();
                 println!("picture {:?}\nwill {:?}\nwas  {was:?}\nmonitor {:?}", g.size(), will_be_seen(h, g.size()), monitor(h));
                 drop(g);
                 activate(h);
