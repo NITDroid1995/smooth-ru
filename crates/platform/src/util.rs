@@ -281,6 +281,20 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
         r.0 as isize > 32
     }
 }
+/// What Win+E opens: Explorer, or the file manager somebody has put in its place, as Files does.
+pub fn file_manager() -> (String, String) {
+    const NEW_WINDOW: &str = r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command";
+    reg_text(HKEY_CURRENT_USER, NEW_WINDOW, "").map(|c| command(&c)).filter(|(exe, _)| std::path::Path::new(exe).is_file()).unwrap_or_else(|| ("explorer.exe".into(), String::new()))
+}
+/// `"C:\a b.exe" x` → the program and the rest.
+fn command(line: &str) -> (String, String) {
+    let line = line.trim();
+    let (exe, rest) = match line.strip_prefix('"') {
+        Some(l) => l.split_once('"').unwrap_or((l, "")),
+        None => line.split_once(' ').unwrap_or((line, "")),
+    };
+    (exe.into(), rest.trim().into())
+}
 /// Run something as an administrator, for which Windows asks the user, and wait for what it says at its end. Nothing if that takes too
 /// long.
 pub fn run_as_admin(target: &str, args: &str, time: std::time::Duration) -> Result<Option<u32>> {
@@ -458,5 +472,23 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_command_is_split_after_the_program() {
+        assert_eq!(command(r#""C:\a b\F.exe" "%1""#), (r"C:\a b\F.exe".into(), r#""%1""#.into()));
+        assert_eq!(command(r"C:\F.exe"), (r"C:\F.exe".into(), String::new()));
+        assert_eq!(command(r"C:\F.exe /n"), (r"C:\F.exe".into(), "/n".into()));
+        assert_eq!(command(""), Default::default());
+    }
+    #[test]
+    fn there_is_always_a_file_manager() {
+        let (exe, _) = file_manager();
+        println!("Win+E: {exe}");
+        assert!(exe == "explorer.exe" || std::path::Path::new(&exe).is_file());
     }
 }
