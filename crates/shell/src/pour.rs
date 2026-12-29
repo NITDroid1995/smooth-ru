@@ -425,13 +425,17 @@ impl Drop for Play {
     }
 }
 
-/// The icon of the app a new window belongs to.
+/// The icon of the app a new window belongs to. One that is not on the bar yet gets its icon after the last.
 fn home(aumid: &str, exe: &str) -> Option<Rect> {
     let all = HOMES.lock().ok()?;
     let apps: Vec<(&str, &str)> = all.iter().map(|a| (a.0.as_str(), a.1.as_str())).collect();
-    let i = smooth_core::tasks::match_app(aumid, exe, &apps).or_else(|| apps.iter().position(|a| a.0.eq_ignore_ascii_case(exe)))?;
-    let [l, t, r, b] = all[i].2.map(f32::from);
-    (r > l && b > t).then(|| rect(l, t, r - l, b - t))
+    let i = smooth_core::tasks::match_app(aumid, exe, &apps).or_else(|| apps.iter().position(|a| a.0.eq_ignore_ascii_case(exe)));
+    let r = of4(all[i.unwrap_or(all.len().checked_sub(1)?)].2);
+    (r.w > 0.0 && r.h > 0.0).then(|| if i.is_some() { r } else { r.offset(r.w / 2.0, 0.0) })
+}
+fn of4(p: [i16; 4]) -> Rect {
+    let [l, t, r, b] = p.map(f32::from);
+    rect(l, t, r - l, b - t)
 }
 
 /// A window whose button to close is down, as it looked then.
@@ -788,6 +792,15 @@ mod tests {
         assert_eq!(inside(outer, (702.0, 482.0)), rect(107.0, 50.0, 702.0, 482.0));
         assert_eq!(inside(outer, (716.0, 489.0)), outer);
         assert_eq!(inside(outer, (300.0, 200.0)), outer, "a picture of another size says nothing about edges");
+    }
+    #[test]
+    fn a_new_window_finds_its_icon() {
+        assert_eq!(home("", r"C:\a.exe"), None);
+        homes(vec![("App.A".into(), r"C:\a.exe".into(), [100, 10, 140, 50]), (r"C:\b.exe".into(), r"C:\b.exe".into(), [150, 10, 190, 50])]);
+        assert_eq!(home("App.A", ""), Some(rect(100.0, 10.0, 40.0, 40.0)));
+        assert_eq!(home("", r"c:\B.exe"), Some(rect(150.0, 10.0, 40.0, 40.0)));
+        assert_eq!(home("", r"C:\new.exe"), Some(rect(170.0, 10.0, 40.0, 40.0)), "after the last");
+        homes(vec![]);
     }
     #[test]
     fn finds_the_button_to_minimise() {
