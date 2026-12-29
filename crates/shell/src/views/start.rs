@@ -136,9 +136,40 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
-fn results(ui: &mut Ui, mut a: Rect) {
+/// The search on its own: one line, and below it whatever it finds.
+const LINE_H: f32 = 64.0;
+
+pub fn spotlight_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let found = if searching(st) { 1.0 + 8.0 + st.results.len().clamp(2, ROWS) as f32 * ROW + 10.0 + 20.0 + 14.0 } else { 0.0 };
+    (720.0f32.min(ctx.w - 24.0), LINE_H + found)
+}
+pub fn spotlight(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
-    let mut foot = a.cut_bottom(20.0);
+    let mut a = ui.p.area();
+    let line = a.cut_top(LINE_H);
+    let hint = tr("Search apps, files and the web");
+    let s = ui.spot(line, hint, 16.0, Act::Field(Field::Search));
+    s.role = Role::Field;
+    s.glow = None;
+    let mut q = line.inset(22.0, 0.0);
+    ui.p.icon(g::SEARCH, q.cut_left(22.0), 20.0, c.dim);
+    q.cut_left(16.0);
+    super::welcome::mark(ui, q.cut_right(22.0).center(22.0, 22.0));
+    q.cut_right(16.0);
+    ui.edit(q, Field::Search, hint, 19.0);
+    if searching(st) {
+        ui.p.fill(a.cut_top(1.0).inset(16.0, 0.0), 0.0, c.line);
+        a.cut_top(8.0);
+        a.cut_bottom(14.0);
+        let mut a = a.inset(12.0, 0.0);
+        keys(ui, a.cut_bottom(20.0).inset(8.0, 0.0));
+        list(ui, a);
+    }
+}
+
+/// What the keys do here.
+fn keys(ui: &mut Ui, mut foot: Rect) {
+    let c = ui.c;
     for (key, what) in [("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))] {
         let w = ui.p.measure(key, 11.0, 600) + 12.0;
         let k = foot.cut_left(w);
@@ -148,13 +179,11 @@ fn results(ui: &mut Ui, mut a: Rect) {
         let w = ui.p.measure(what, 11.5, 400) + 18.0;
         ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
     }
-    a.cut_bottom(12.0);
-    let mut side = a.cut_right(a.w * 0.4);
-    a.cut_right(14.0);
-    if st.results.is_empty() {
-        ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
-        return;
-    }
+}
+
+/// The results, one below the other.
+fn list(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
     for (i, h) in st.results.iter().take(ROWS).enumerate() {
         let r = a.cut_top(ROW);
         let q = r.inset(0.0, 1.5);
@@ -181,6 +210,19 @@ fn results(ui: &mut Ui, mut a: Rect) {
             ui.text(&h.sub, rect(r.x, r.y + 24.0, r.w, 17.0), 11.5, 400, c.dim);
         }
     }
+}
+
+fn results(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    keys(ui, a.cut_bottom(20.0));
+    a.cut_bottom(12.0);
+    let mut side = a.cut_right(a.w * 0.4);
+    a.cut_right(14.0);
+    if st.results.is_empty() {
+        ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
+        return;
+    }
+    list(ui, a);
     let Some(h) = st.results.get(st.selected) else { return };
     ui.card(side);
     side = side.inset(14.0, 16.0);

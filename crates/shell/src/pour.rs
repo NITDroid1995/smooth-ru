@@ -60,6 +60,8 @@ const CLOSE: u32 = WM_APP + 10;
 const CHANGED: u32 = WM_APP + 11;
 /// Another window came to the front.
 const FRONT: u32 = WM_APP + 12;
+/// A minimised window is open again, whoever has seen to it.
+const RESTORED: u32 = WM_APP + 13;
 
 /// Programs made with the newer kits of Microsoft, Files among them, and those in Java, such as IDEA. Their buttons belong to a window inside, and Windows
 /// tells nobody when one is pressed. While one of them can be seen, we look at the mouse ourselves.
@@ -253,6 +255,8 @@ fn inside(outer: Rect, picture: (f32, f32)) -> Rect {
 /// painted. The live picture shows all of that too. So a still one covers it for so long, and then thins out.
 const COVERED: Duration = Duration::from_millis(130);
 const THINS: Duration = Duration::from_millis(90);
+/// How long a program may take to answer when it is told to come back. IDEA thinks about it for a while when it is busy.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 /// A window of ours that goes with its owner: the invisible one over the place where it happens, or the still picture.
 struct Stage(isize);
@@ -443,7 +447,7 @@ impl Play {
                 } else if self.t <= 0.0 {
                     self.hold();
                     wins::activate(self.h);
-                    self.step = Step::Landing(now + Duration::from_millis(700));
+                    self.step = Step::Landing(now + PATIENCE);
                 }
             }
             Step::Landing(until) => {
@@ -666,6 +670,15 @@ impl Scene {
             SHOWN => {
                 // It may be one of those that are on their way.
                 if !self.all.iter().any(|p| p.h == h) && self.cover.is_none() {
+                    self.all.extend(Play::opens(h));
+                }
+                return;
+            }
+            RESTORED => {
+                // Not brought back by us: the program did it itself, or Windows had kept no picture of it to pour out. Then it
+                // comes out of its icon like a new one. Several at once would photograph each other.
+                let busy = self.cover.is_some() || self.all.iter().any(|p| p.h == h || p.step == Step::Opening);
+                if !busy {
                     self.all.extend(Play::opens(h));
                 }
                 return;
@@ -923,7 +936,7 @@ fn on_button(root: HWND) -> Option<u32> {
     (closing() != Closing::Windows && t.closes(x, y)).then_some(CLOSING)
 }
 unsafe extern "system" fn heard(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
-    if h.is_invalid() || ev == EVENT_SYSTEM_MINIMIZESTART && (obj != OBJID_WINDOW.0 || child != 0) || TIME.load(Relaxed) == 0 {
+    if h.is_invalid() || matches!(ev, EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND) && (obj != OBJID_WINDOW.0 || child != 0) || TIME.load(Relaxed) == 0 {
         return;
     }
     if (EVENT_OBJECT_DESTROY..=EVENT_OBJECT_HIDE).contains(&ev) {
@@ -946,6 +959,7 @@ unsafe extern "system" fn heard(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, ch
         EVENT_SYSTEM_CAPTURESTART => on_button(root).is_some_and(|b| tell(b, id(root))),
         EVENT_SYSTEM_CAPTUREEND => tell(LET_GO, id(root)),
         EVENT_SYSTEM_MINIMIZESTART => tell(MINIMISED, id(h)),
+        EVENT_SYSTEM_MINIMIZEEND => way().is_some() && tell(RESTORED, id(h)),
         _ => false,
     };
 }
@@ -954,7 +968,7 @@ fn run() {
     unsafe {
         for (a, b) in [
             (EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTUREEND),
-            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART),
+            (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
         ] {
@@ -973,7 +987,7 @@ fn run() {
             }
             let mut got = scene.quiet() || PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool();
             while got {
-                if m.hwnd.is_invalid() && (PRESSED..=FRONT).contains(&m.message) {
+                if m.hwnd.is_invalid() && (PRESSED..=RESTORED).contains(&m.message) {
                     scene.hear(m.message, m.lParam.0);
                 } else if m.message == WM_TIMER && m.hwnd.is_invalid() {
                     scene.look();
@@ -1094,6 +1108,38 @@ mod tests {
             tell(LET_GO, h);
             wait(500);
             assert!(!iconic() && stages() == 0, "nothing happened");
+        }
+    }
+    /// Needs a window called `genie-test`: it is brought back past us, as a program does it itself.
+    #[test]
+    #[ignore]
+    fn one_that_comes_back_by_itself_is_poured_too() {
+        let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let w = FindWindowW(None, w!("genie-test")).unwrap();
+            let h = id(w);
+            icons(&[(h, [900, 1000, 944, 1044])]);
+            set(Duration::from_millis(380), Some(Way::Genie), false, Closing::Windows);
+            wait(200);
+            let stages = || {
+                let (mut n, mut at) = (0, None);
+                while let Ok(s) = FindWindowExW(None, at, w!("STATIC"), None) {
+                    n += (wins::pid(s) == std::process::id() && IsWindowVisible(s).as_bool()) as u32;
+                    at = Some(s);
+                }
+                n
+            };
+            for round in 0..3 {
+                wins::minimize(h);
+                wait(700);
+                assert!(IsIconic(w).as_bool() && stages() == 0);
+                wins::activate(h);
+                let seen = (0..30).map(|_| (wait(10), stages()).1).max().unwrap();
+                assert!(seen > 0, "round {round}: nothing was poured");
+                wait(900);
+                assert!(!IsIconic(w).as_bool() && stages() == 0, "round {round}: something was left behind");
+            }
         }
     }
     /// Needs three windows called `genie-test1` to `genie-test3`.

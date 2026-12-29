@@ -165,6 +165,8 @@ pub struct General {
     pub tasks_key: bool,
     /// Space on a file in Explorer shows it.
     pub glance_key: bool,
+    /// Alt+Space opens the search in the middle of the screen.
+    pub search_key: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
@@ -211,6 +213,8 @@ pub struct Bar {
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
+    /// Corner radius of the islands; the greatest makes them entirely round.
+    pub corners: f32,
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
@@ -249,6 +253,7 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const CORNERS_MAX: f32 = 24.0;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -339,6 +344,7 @@ impl Default for General {
             clips_key: true,
             tasks_key: true,
             glance_key: true,
+            search_key: true,
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
@@ -378,6 +384,7 @@ impl Default for Bar {
             hide: Hide::Never,
             reserve_space: true,
             icon_size: 26.0,
+            corners: Bar::CORNERS_MAX,
             magnify: true,
             middle_click_closes: false,
             labels: true,
@@ -492,6 +499,7 @@ impl Config {
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        self.bar.corners = if self.bar.corners.is_finite() { self.bar.corners.clamp(0.0, Bar::CORNERS_MAX).round() } else { Bar::CORNERS_MAX };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -592,5 +600,8 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+        let corners = |v: &str| Config::parse(&format!("[bar]\ncorners = {v}")).bar.corners;
+        assert_eq!((corners("-3.0"), corners("7.6"), corners("99.0"), corners("nan")), (0.0, 8.0, 24.0, 24.0));
+        assert_eq!(Config::parse("").bar.corners, 24.0, "as round as before");
     }
 }

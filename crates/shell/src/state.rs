@@ -28,6 +28,8 @@ pub enum What {
     Island(Island),
     Home,
     Start,
+    /// The same search on its own, in the middle of the screen.
+    Search,
     Code,
     /// What was copied, to choose from.
     Clips,
@@ -165,6 +167,7 @@ pub enum Slide {
     Film,
     Tint,
     IconSize,
+    Corners,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

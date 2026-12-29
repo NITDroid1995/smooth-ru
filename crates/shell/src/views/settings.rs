@@ -323,6 +323,14 @@ fn rows(l: &mut List, p: Page) {
                 cfg.bar.layout_pill,
                 |c| c.bar.layout_pill ^= true,
             );
+            if let Some(q) = l.row(said("Rounded corners", "Скругление островков"), said("From square to entirely round", "От прямых углов до полностью круглых"), 250.0)
+            {
+                let v = cfg.bar.corners;
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                l.ui.slider(slider, v / Bar::CORNERS_MAX, None, said("Rounded corners", "Скругление островков"), Slide::Corners);
+                let color = l.ui.c.text;
+                l.ui.right(&format!("{} px", v as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
@@ -425,6 +433,12 @@ fn rows(l: &mut List, p: Page) {
                 cfg.general.glance_key,
                 |c| c.general.glance_key ^= true,
             );
+            l.toggle(
+                crate::said("Alt+Space", "Alt+Пробел"),
+                crate::said("Search in the middle of the screen, instead of the menu of the window", "Поиск посреди экрана вместо системного меню окна"),
+                cfg.general.search_key,
+                |c| c.general.search_key ^= true,
+            );
             l.section(tr("All shortcuts"));
             for (k, t) in [
                 ("Win", tr("Start and search")),
@@ -436,6 +450,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + V", tr("What you copied")),
                 ("Win + Ctrl + V", tr("Sound")),
                 ("Alt + Tab", tr("Switch windows")),
+                (crate::said("Alt + Space", "Alt + Пробел"), tr("Search")),
                 ("Ctrl + Shift + Esc", tr("Task Manager")),
                 (crate::said("Space", "Пробел"), crate::said("Look at the selected file", "Посмотреть выбранный файл")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),
