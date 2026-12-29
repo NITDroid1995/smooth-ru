@@ -128,6 +128,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
+            Pill::Layout => (st.layouts.iter().find(|l| l.id == st.layout)?.name.clone(), Act::Layout(None)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Work => (st.works.first().map(|w| format!("{} {}, {}", w.said(), w.name, percent(w.job.part())))?, Act::Toggle(What::Home)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
@@ -758,6 +759,19 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(12.0);
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
+        }
+        Pill::Layout => {
+            let Some(l) = st.layouts.iter().find(|l| l.id == st.layout) else { return };
+            f.gap(12.0);
+            f.add(34.0, |ui, r| {
+                let r = r.center(34.0, 24.0);
+                ui.p.fill(r, 8.0, c.accent.alpha(0.22));
+                ui.center(&l.short, r, 13.0, 600, c.accent);
+            });
+            f.gap(10.0);
+            let w = f.sh.measure(&l.name, 14.0, 600, None).0.min(240.0).ceil() + 1.0;
+            f.add(w, |ui, r| ui.text(&l.name, r, 14.0, 600, c.text));
+            f.gap(18.0);
         }
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;

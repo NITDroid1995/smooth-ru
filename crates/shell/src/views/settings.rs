@@ -299,6 +299,12 @@ fn rows(l: &mut List, p: Page) {
                 cfg.bar.layout,
                 |c| c.bar.layout ^= true,
             );
+            l.toggle(
+                said("Say when it changes", "Сообщать о смене языка"),
+                said("The pill shows the language you have changed to", "Капсула показывает, на какой язык вы переключились"),
+                cfg.bar.layout_pill,
+                |c| c.bar.layout_pill ^= true,
+            );
             l.section(tr("Apps"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {

@@ -423,6 +423,8 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    /// The language somebody types in has just been changed.
+    Layout,
     Toast,
     Shot,
     Code,
@@ -519,6 +521,7 @@ pub struct State {
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
+    pub layout_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
     pub weather: Option<Weather>,
@@ -625,6 +628,7 @@ impl State {
             code: None,
             shot: None,
             volume_until: None,
+            layout_until: None,
             tray: vec![],
             weather: None,
             towns: vec![],
@@ -745,6 +749,8 @@ impl State {
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.layout_until.is_some_and(|t| t > now) {
+            Pill::Layout
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot

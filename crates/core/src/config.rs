@@ -212,6 +212,8 @@ pub struct Bar {
     pub archives: bool,
     /// The language somebody types in, next to the clock.
     pub layout: bool,
+    /// The pill says which language it is now.
+    pub layout_pill: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -371,6 +373,7 @@ impl Default for Bar {
             badges: true,
             archives: true,
             layout: true,
+            layout_pill: true,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],

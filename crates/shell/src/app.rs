@@ -183,6 +183,7 @@ pub struct App {
     looked: u8,
     /// How often to look for another keyboard layout.
     layout_looks: u8,
+    typing: smooth_core::typing::Typing,
     /// When files for a new archive arrived last.
     pub packing_since: Option<Instant>,
     /// The file to look at next, while it is being read, and the window it is in.
@@ -324,6 +325,7 @@ impl App {
             agents_at: None,
             looked: 0,
             layout_looks: 0,
+            typing: Default::default(),
             packing_since: None,
             glance_next: None,
             glance_window: 0,
@@ -573,7 +575,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.layout_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -935,9 +937,15 @@ impl App {
             st.layouts = layouts::all();
             self.dirty |= topic::LAYOUT;
         }
-        if let Some(now) = layouts::current().filter(|n| *n != st.layout && ids.contains(n)) {
-            st.layout = now;
-            self.dirty |= topic::LAYOUT;
+        if let Some(now) = layouts::current().filter(|n| ids.contains(n)) {
+            if now != st.layout {
+                st.layout = now;
+                self.dirty |= topic::LAYOUT;
+            }
+            if self.typing.look(wins::foreground(), now, Instant::now()) && st.cfg.bar.layout_pill {
+                st.layout_until = Some(Instant::now() + Duration::from_millis(1500));
+                self.dirty |= topic::PILL;
+            }
         }
         self.layout_looks = self.layout_looks.saturating_sub(1);
         if self.layout_looks > 0 {
@@ -1715,7 +1723,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.layout_until.is_some_and(|t| t > now) || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
