@@ -55,6 +55,8 @@ pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static TASKS: AtomicBool = AtomicBool::new(false);
+/// Win+D and Win+Down are ours, so that the windows go into their icons.
+pub static DESK: AtomicBool = AtomicBool::new(false);
 pub static GLANCE: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while a file is being looked at.
 pub static GLANCING: AtomicBool = AtomicBool::new(false);
@@ -134,6 +136,10 @@ struct On {
     clips: bool,
     notes: bool,
     tasks: bool,
+    /// Win+D shows the desktop our way.
+    desk: bool,
+    /// Win+Down would minimise the window in front. Only asked for with Down.
+    sinks: bool,
     /// Space looks at the selected file. Only asked for with Space, and only true in a list of files.
     glance: bool,
     /// A file is being looked at, and the list still has the keys.
@@ -324,6 +330,8 @@ impl Machine {
             if !self.alt && !ctrl {
                 let k = match vk {
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
+                    0x44 if on.desk && !self.shift => Some(Key::Native(vk, false)),
+                    0x28 if on.sinks && !self.shift => Some(Key::Native(vk, false)),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
                     0x41 if !self.shift => Some(Key::Quick),
@@ -436,6 +444,8 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     notes: NOTES.load(Relaxed),
                     glance: k.vkCode as u16 == VK_SPACE.0 && down && GLANCE.load(Relaxed) && !GLANCING.load(Relaxed) && crate::selection::in_a_list(),
                     glancing: GLANCING.load(Relaxed) && crate::selection::in_a_list(),
+                    desk: DESK.load(Relaxed),
+                    sinks: down && k.vkCode as u16 == VK_DOWN.0 && DESK.load(Relaxed) && crate::wins::sinks(crate::wins::foreground()),
                     tasks: TASKS.load(Relaxed) && k.vkCode as u16 == VK_ESCAPE.0 && !crate::wins::hung(HOST.load(Relaxed)),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
@@ -524,7 +534,8 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, tasks: true, glance: false, glancing: false, switching: false, deaf: false };
+    const ALL: On =
+        On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, tasks: true, desk: false, sinks: false, glance: false, glancing: false, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -546,8 +557,36 @@ mod tests {
         }
     }
     #[test]
+    fn the_desktop_is_ours_only_when_asked_for() {
+        let press = |k: u16| [(LWIN, true), (k, true), (k, true), (k, false), (LWIN, false)];
+        let on = On { desk: true, sinks: true, win: false, ..ALL };
+        for k in [VK_D.0, VK_DOWN.0] {
+            let v = run(&mut Machine::default(), &on, &press(k));
+            assert_eq!((v[1].key, v[1].swallow, v[1].mask), (Some(Key::Native(k, false)), true, true));
+            assert_eq!((v[2].key, v[2].swallow, v[4].key), (None, true, None), "once, and Start stays closed");
+            assert!(run(&mut Machine::default(), &On { win: false, ..ALL }, &press(k)).iter().all(|v| !v.swallow && v.key.is_none()));
+        }
+        // Another shortcut of Windows: a new desktop.
+        let v = run(&mut Machine::default(), &on, &[(VK_LCONTROL.0, true), (LWIN, true), (VK_D.0, true), (VK_D.0, false), (LWIN, false), (VK_LCONTROL.0, false)]);
+        assert!(v.iter().all(|v| v.key.is_none() && !v.swallow));
+    }
+    #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, tasks: false, glance: false, glancing: false, switching: false, deaf: false };
+        let on = On {
+            win_only: true,
+            win: false,
+            alt_tab: false,
+            volume: false,
+            clips: false,
+            notes: false,
+            tasks: false,
+            desk: false,
+            sinks: false,
+            glance: false,
+            glancing: false,
+            switching: false,
+            deaf: false,
+        };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -596,7 +635,21 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, tasks: false, glance: false, glancing: false, switching: false, deaf: false };
+            let on = On {
+                win_only,
+                win: false,
+                alt_tab: true,
+                volume: false,
+                clips: false,
+                notes: false,
+                tasks: false,
+                desk: false,
+                sinks: false,
+                glance: false,
+                glancing: false,
+                switching: false,
+                deaf: false,
+            };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });

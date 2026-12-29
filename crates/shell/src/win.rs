@@ -414,8 +414,11 @@ pub fn stage(x: i32, y: i32, w: i32, h: i32) -> Option<isize> {
     Some(s)
 }
 /// What is on the screen there right now, held still in a window of its own.
-pub fn still(x: i32, y: i32, w: i32, h: i32) -> Option<isize> {
+pub fn still(x: i32, y: i32, w: i32, h: i32, hidden: bool) -> Option<isize> {
     let s = above_all(WINDOW_EX_STYLE(0), x, y, w, h)?;
+    if hidden {
+        cloak(s);
+    }
     let done = unsafe {
         let screen = GetDC(None);
         let dc = CreateCompatibleDC(Some(screen));
@@ -438,6 +441,14 @@ pub fn still(x: i32, y: i32, w: i32, h: i32) -> Option<isize> {
         let _ = ShowWindow(hwnd(s), SW_SHOWNOACTIVATE);
     }
     Some(s)
+}
+/// Nobody sees it any more, but it can still be drawn somewhere else.
+pub fn cloak(s: isize) {
+    let on = BOOL::from(true);
+    unsafe {
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+        let _ = DwmSetWindowAttribute(hwnd(s), DWMWA_CLOAK, &on as *const _ as _, 4);
+    }
 }
 /// Make such a picture thinner: 1 is all of it.
 pub fn thin(s: isize, k: f32) {

@@ -1124,6 +1124,7 @@ impl App {
     fn native(&mut self, k: VIRTUAL_KEY, shift: bool) {
         let program = match k {
             VK_L => return util::session::lock(),
+            VK_DOWN if wins::sinks(wins::foreground()) => return crate::pour::minimize(wins::foreground()),
             VK_UP | VK_DOWN => return wins::resize(wins::foreground(), k == VK_UP),
             VK_S if shift => "ms-screenclip:",
             VK_G => "ms-gamebar:",
@@ -1184,7 +1185,7 @@ impl App {
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {
-                    wins::close(h);
+                    crate::pour::close(h);
                     self.st.wins.retain(|x| x.hwnd != h);
                     self.st.switch.retain(|x| *x != h);
                     self.switch_all.retain(|x| *x != h);

@@ -1,6 +1,6 @@
 //! Pours the window with the given title into a spot at the bottom of a square around it, and back.
-//! `cargo run -p smooth-compose --example genie -- "Title" [slow]`
-use smooth_compose::Genie;
+//! `cargo run -p smooth-compose --example genie -- "Title" [slow [shrink|swirl|fade]]`
+use smooth_compose::genie::{Genie, Way};
 use smooth_shapes::rect;
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -12,6 +12,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let slow = args.get(2).is_some();
+    let way = match args.get(3).map(|s| s.as_str()) {
+        Some("shrink") => Way::Shrink,
+        Some("swirl") => Way::Swirl,
+        Some("fade") => Way::Fade,
+        _ => Way::Genie,
+    };
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let src = FindWindowW(None, &HSTRING::from(&args[1]))?;
@@ -30,12 +36,12 @@ fn main() -> Result<()> {
         let icon = rect(w as f32 * 0.7, h as f32 - 50.0, 44.0, 44.0);
         let on = BOOL(1);
         println!("quiet: {:?}", DwmSetWindowAttribute(src, DWMWA_TRANSITIONS_FORCEDISABLED, &on as *const _ as _, 4));
-        assert!(g.at(window, icon, 0.0));
+        assert!(g.at(way, window, icon, 0.0));
         let _ = DwmFlush();
         let _ = ShowWindowAsync(src, SW_SHOWMINNOACTIVE);
         if slow {
             for t in [0.0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9] {
-                g.at(window, icon, t);
+                g.at(way, window, icon, t);
                 println!("t={t}");
                 std::thread::sleep(Duration::from_millis(400));
             }
@@ -45,7 +51,7 @@ fn main() -> Result<()> {
                 loop {
                     let t = t0.elapsed().as_secs_f32() / 0.4;
                     let a = Instant::now();
-                    g.at(window, icon, if back { 1.0 - t.min(1.0) } else { t.min(1.0) });
+                    g.at(way, window, icon, if back { 1.0 - t.min(1.0) } else { t.min(1.0) });
                     most = most.max(a.elapsed());
                     let _ = DwmFlush();
                     n += 1;

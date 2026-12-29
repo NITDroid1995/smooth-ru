@@ -9,6 +9,7 @@ use crate::ui::ROOM;
 use crate::update::Answer;
 use crate::views::topic;
 use crate::win::{self, Call, Ev};
+use smooth_compose::genie::Way;
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
@@ -472,6 +473,7 @@ impl App {
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
             crate::pour::icons(&self.icons(true));
+            crate::pour::homes(self.homes());
             win::icons(self.icons(false));
         }
         let now = Instant::now();
@@ -1001,6 +1003,18 @@ impl App {
         };
         self.st.wins.iter().filter_map(one).collect()
     }
+    /// The icons of all apps on the bar, for windows that are not there yet: id, program, and place.
+    fn homes(&self) -> Vec<(String, String, [i16; 4])> {
+        if !self.st.cfg.look.opening {
+            return vec![];
+        }
+        let one = |t: &smooth_core::tasks::Task| {
+            let r = self.icon_place(&t.id, self.st.main, true)?;
+            let target = self.st.apps.iter().find(|a| a.id == t.id).map_or(&t.id, |a| &a.target);
+            Some((t.id.clone(), target.clone(), [r.x, r.y, r.right(), r.bottom()].map(|v| v as i16)))
+        };
+        self.st.tasks.iter().filter_map(one).collect()
+    }
     /// The icon hops until the app has a new window, or it takes too long.
     pub fn starts(&mut self, id: &str) {
         let had = self.open_windows(id);
@@ -1376,7 +1390,13 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        crate::pour::set(if cfg.look.minimise == Minimise::Mac { self.motion.pour() } else { Duration::ZERO });
+        let way = match cfg.look.minimise {
+            Minimise::Windows => None,
+            Minimise::Mac => Some(Way::Genie),
+            Minimise::Shrink => Some(Way::Shrink),
+            Minimise::Swirl => Some(Way::Swirl),
+        };
+        crate::pour::set(self.motion.pour(), way, cfg.look.opening);
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
     }
     /// Without transparency in Windows there is nothing to blur.
@@ -1500,6 +1520,7 @@ impl App {
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
         keys::TASKS.store(on && g.tasks_key, Relaxed);
+        keys::DESK.store(on && self.st.cfg.look.minimise != Minimise::Windows && !self.motion.pour().is_zero(), Relaxed);
         keys::GLANCE.store(on && g.glance_key, Relaxed);
         keys::HOST.store(self.host, Relaxed);
         if win_only || alt_tab || on && (g.win_key || g.media_keys || g.tasks_key || g.glance_key || clips) {

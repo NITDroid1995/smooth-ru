@@ -340,6 +340,18 @@ pub fn resize(h: isize, up: bool) {
         }
     }
 }
+/// Win+Down would minimise it: it is neither maximised nor laid at an edge of the screen.
+pub fn sinks(h: isize) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        !IsZoomed(w).as_bool() && !IsIconic(w).as_bool() && !IsWindowArranged(w).as_bool() && GetWindowLongW(w, GWL_STYLE) as u32 & WS_MINIMIZEBOX.0 != 0
+    }
+}
+/// The id and the program of a window that has just come up, if it is one for the taskbar.
+pub fn who(h: isize) -> Option<(String, String)> {
+    let w = hwnd(h);
+    on_taskbar(w).then(|| owner_of(w)).map(|o| (o.aumid, o.exe))
+}
 pub fn close(h: isize) {
     unsafe {
         let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
