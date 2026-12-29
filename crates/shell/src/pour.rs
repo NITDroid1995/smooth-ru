@@ -8,6 +8,8 @@ use smooth_compose::genie::{mouth, Genie};
 use smooth_core::{rect, Rect};
 use smooth_platform::util::{hwnd, id};
 use smooth_platform::wins;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -17,6 +19,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// The thread that does it, once it is there.
@@ -100,6 +103,43 @@ fn will_be_seen(h: isize, picture: (f32, f32)) -> Option<Rect> {
     // Counted from the corner of the part that the taskbar leaves.
     Some(inside(of(p.rcNormalPosition).offset(work.x - whole.x, work.y - whole.y), picture))
 }
+/// How wide the edges are at the left and at the top that belong to a window and cannot be seen.
+fn edges(h: isize, picture: (f32, f32)) -> (f32, f32) {
+    thread_local! {
+        /// Of maximised windows. Once such a window is minimised, nobody tells.
+        static KNOWN: RefCell<HashMap<isize, (f32, f32)>> = RefCell::default();
+    }
+    let w = hwnd(h);
+    unsafe {
+        if !IsIconic(w).as_bool() {
+            let mut r = RECT::default();
+            let Some(s) = seen(h).filter(|_| GetWindowRect(w, &mut r).is_ok()) else { return (0.0, 0.0) };
+            let e = ((s.x - r.left as f32).max(0.0), (s.y - r.top as f32).max(0.0));
+            if IsZoomed(w).as_bool() {
+                KNOWN.with_borrow_mut(|k| {
+                    k.retain(|h, _| wins::exists(*h));
+                    k.insert(h, e);
+                });
+            }
+            return e;
+        }
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if GetWindowPlacement(w, &mut p).is_err() {
+            return (0.0, 0.0);
+        }
+        if !p.flags.contains(WPF_RESTORETOMAXIMIZED) {
+            let outer = of(p.rcNormalPosition);
+            let s = inside(outer, picture);
+            return (s.x - outer.x, s.y - outer.y);
+        }
+        KNOWN.with_borrow(|k| k.get(&h).copied()).unwrap_or_else(|| {
+            let grabs = GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0;
+            let dpi = GetDpiForWindow(w);
+            let e = if grabs { GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) } else { 0 };
+            (e as f32, e as f32)
+        })
+    }
+}
 /// A window has edges to grab that cannot be seen: on both sides and below. Its picture is without them.
 fn inside(outer: Rect, picture: (f32, f32)) -> Rect {
     let (dx, dy) = ((outer.w - picture.0) / 2.0, outer.h - picture.1);
@@ -160,7 +200,7 @@ impl Play {
         let (l, t) = (m.x.min(icon.x), m.y.min(icon.y));
         let all = rect(l, t, m.right().max(icon.right()) - l, m.bottom().max(icon.bottom()) - t);
         let stage = Stage(win::stage(all.x as i32, all.y as i32, all.w as i32, all.h as i32)?);
-        let genie = Genie::new(stage.0, h)?;
+        let genie = Genie::new(stage.0, h, |size| edges(h, size))?;
         let size = genie.size();
         // What Windows keeps of some minimised windows is only their little title.
         if back && (size.0 < 100.0 || size.1 < 60.0) {
@@ -307,7 +347,7 @@ impl Title {
         let hit = ask(WM_NCHITTEST, at)? as u32;
         let mut t = TITLEBARINFOEX { cbSize: size_of::<TITLEBARINFOEX>() as u32, ..Default::default() };
         ask(WM_GETTITLEBARINFOEX, LPARAM(&mut t as *mut _ as isize));
-        let scale = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(root) }.max(96) as f32 / 96.0;
+        let scale = unsafe { GetDpiForWindow(root) }.max(96) as f32 / 96.0;
         Some(Title { window: seen(id(root))?, scale, hit, min: of(t.rgrect[2]), max: of(t.rgrect[3]) })
     }
     /// Windows 11 draws the buttons wider than `WM_NCHITTEST` believes: it calls the one to minimise a piece of the title,
@@ -470,9 +510,13 @@ mod tests {
             icons(&[(h, [900, 1390, 944, 1434])]);
             set(Duration::from_millis(380));
             std::thread::sleep(Duration::from_millis(300));
+            let was = seen(h);
             for _ in 0..3 {
                 minimize(h);
                 std::thread::sleep(Duration::from_millis(900));
+                let g = Genie::new(win::stage(0, 0, 10, 10).unwrap(), h, |_| (0.0, 0.0)).unwrap();
+                println!("picture {:?}\nwill {:?}\nwas  {was:?}\nmonitor {:?}", g.size(), will_be_seen(h, g.size()), monitor(h));
+                drop(g);
                 activate(h);
                 std::thread::sleep(Duration::from_millis(1300));
             }
