@@ -185,7 +185,7 @@ impl App {
             }
             Act::Window(h) => {
                 self.close(false);
-                wins::activate(h);
+                crate::pour::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
             Act::CloseWindow(h) => {
@@ -544,18 +544,18 @@ impl App {
             Some(i) if w.len() == 1 => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
-                wins::minimize(w[i]);
+                crate::pour::minimize(w[i]);
             }
             Some(_) => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
+                crate::pour::activate(*w.last().unwrap());
             }
             None => {
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(first);
+                crate::pour::activate(first);
             }
         }
     }
@@ -568,7 +568,7 @@ impl App {
         };
         self.close(false);
         self.poke(id, Poke::Hop(STEP));
-        wins::activate(w);
+        crate::pour::activate(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();

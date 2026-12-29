@@ -12,7 +12,7 @@ use crate::win::{self, Call, Ev};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, Minimise, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::procs::Still;
@@ -471,7 +471,8 @@ impl App {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
             self.refresh(dirty);
-            win::icons(self.icons());
+            crate::pour::icons(&self.icons(true));
+            win::icons(self.icons(false));
         }
         let now = Instant::now();
         let mut next = None::<Instant>;
@@ -657,7 +658,7 @@ impl App {
                 if let Some(p) = self.passing.take() {
                     let ours = self.screens.iter().any(|s| s.input == p.holder);
                     if ours && wins::foreground() == p.holder && self.shown.panel.is_none() && wins::exists(p.before) {
-                        wins::activate(p.before);
+                        crate::pour::activate(p.before);
                     }
                 }
             }
@@ -969,7 +970,7 @@ impl App {
         // Somebody else has the keyboard by now, most likely the right one.
         let still = wins::foreground() == p.holder && h != p.holder;
         if still {
-            wins::activate(h);
+            crate::pour::activate(h);
         }
         still
     }
@@ -980,9 +981,10 @@ impl App {
         }
     }
     /// The icon of an app on that screen, or on another one that shows it, in pixels of the desktop.
-    fn icon_place(&self, id: &str, monitor: isize) -> Option<Rect> {
+    /// `hidden`: also where it would be, if the bar were not out of sight.
+    fn icon_place(&self, id: &str, monitor: isize, hidden: bool) -> Option<Rect> {
         let on = |s: &Overlay| {
-            let bar = s.surface(Slot::Bar(Island::Apps)).filter(|_| s.side == Side::Here)?;
+            let bar = s.surface(Slot::Bar(Island::Apps)).filter(|_| hidden || s.side == Side::Here)?;
             let r = bar.page.out.sprites.iter().find(|p| p.key == id)?.r;
             // Without the room for the number.
             let r = rect(r.x + ROOM, r.y + ROOM, r.w - 2.0 * ROOM, r.h - ROOM).offset(bar.rect.x, bar.rect.y);
@@ -992,9 +994,9 @@ impl App {
         self.screen(monitor).and_then(on).or_else(|| self.screens.iter().find_map(on))
     }
     /// Where Windows should let each window go when it is minimised, and come from.
-    fn icons(&self) -> Vec<(isize, [i16; 4])> {
+    fn icons(&self, hidden: bool) -> Vec<(isize, [i16; 4])> {
         let one = |w: &wins::Win| {
-            let r = self.icon_place(self.st.owner.get(&w.hwnd)?, w.monitor)?;
+            let r = self.icon_place(self.st.owner.get(&w.hwnd)?, w.monitor, hidden)?;
             Some((w.hwnd, [r.x, r.y, r.right(), r.bottom()].map(|v| v as i16)))
         };
         self.st.wins.iter().filter_map(one).collect()
@@ -1374,6 +1376,7 @@ impl App {
             },
             reduced: !sys.animations,
         };
+        crate::pour::set(if cfg.look.minimise == Minimise::Mac { self.motion.pour() } else { Duration::ZERO });
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
     }
     /// Without transparency in Windows there is nothing to blur.
@@ -2019,7 +2022,7 @@ impl App {
             // The window that was in front may be the one that was just closed.
             let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd));
             if let Some(w) = next {
-                wins::activate(w);
+                crate::pour::activate(w);
             }
         }
         self.before = 0;

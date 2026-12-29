@@ -255,6 +255,11 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
+            l.pick(
+                said("Minimising windows", "Сворачивание окон"),
+                said("On a Mac they are poured into their icons", "На Mac окно втекает в свой значок"),
+                picks!(cfg.look.minimise, look.minimise; said("As in Windows", "Как в Windows") => Minimise::Windows, said("As on a Mac", "Как на Mac") => Minimise::Mac),
+            );
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
