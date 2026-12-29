@@ -442,6 +442,31 @@ pub fn still(x: i32, y: i32, w: i32, h: i32, hidden: bool) -> Option<isize> {
     }
     Some(s)
 }
+/// What is on the screen there right now: blue, green, red and an empty byte.
+pub fn pixels(x: i32, y: i32, w: i32, h: i32) -> Option<Vec<u8>> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    unsafe {
+        let head = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() };
+        let screen = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen));
+        let mut at = std::ptr::null_mut();
+        let made = CreateDIBSection(Some(screen), &BITMAPINFO { bmiHeader: head, ..Default::default() }, DIB_RGB_COLORS, &mut at, None, 0);
+        let out = made.ok().and_then(|b| {
+            let old = SelectObject(dc, b.into());
+            let done = BitBlt(dc, 0, 0, w, h, Some(screen), x, y, SRCCOPY).is_ok();
+            let _ = GdiFlush();
+            let out = (done && !at.is_null()).then(|| std::slice::from_raw_parts(at as *const u8, w as usize * h as usize * 4).to_vec());
+            SelectObject(dc, old);
+            let _ = DeleteObject(b.into());
+            out
+        });
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen);
+        out
+    }
+}
 /// Nobody sees it any more, but it can still be drawn somewhere else.
 pub fn cloak(s: isize) {
     let on = BOOL::from(true);

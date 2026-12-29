@@ -55,6 +55,8 @@ pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static TASKS: AtomicBool = AtomicBool::new(false);
+/// Told of Alt+F4 before the window in front gets it.
+pub static CLOSING: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 /// Win+D and Win+Down are ours, so that the windows go into their icons.
 pub static DESK: AtomicBool = AtomicBool::new(false);
 pub static GLANCE: AtomicBool = AtomicBool::new(false);
@@ -435,6 +437,11 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
+                if down && k.vkCode as u16 == VK_F4.0 && k.flags.contains(LLKHF_ALTDOWN) {
+                    if let Some(f) = CLOSING.get() {
+                        f();
+                    }
+                }
                 let on = On {
                     win_only: WIN_ONLY.load(Relaxed),
                     win: WIN.load(Relaxed),

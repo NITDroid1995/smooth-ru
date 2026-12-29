@@ -579,7 +579,9 @@ impl App {
         // When does what the pill shows run out?
         let now = Instant::now();
         let ends = [self.st.volume_until, self.st.layout_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
-        if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
+        // On its own it starts to leave before that, so that it does not change what it says on the way.
+        let ends = ends.into_iter().flatten().flat_map(|t| [Some(t), t.checked_sub(self.motion.farewell())]).flatten();
+        if let Some(t) = ends.filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
@@ -946,7 +948,7 @@ impl App {
                 self.dirty |= topic::LAYOUT;
             }
             if self.typing.look(wins::foreground(), now, Instant::now()) && st.cfg.bar.layout_pill {
-                st.layout_until = Some(Instant::now() + Duration::from_millis(1500));
+                st.layout_until = Some(Instant::now() + Duration::from_millis(1500) + self.motion.farewell());
                 self.dirty |= topic::PILL;
             }
         }
@@ -1396,7 +1398,7 @@ impl App {
             Minimise::Shrink => Some(Way::Shrink),
             Minimise::Swirl => Some(Way::Swirl),
         };
-        crate::pour::set(self.motion.pour(), way, cfg.look.opening);
+        crate::pour::set(self.motion.pour(), way, cfg.look.opening, cfg.look.closing);
         self.st.pal = Palette::new(dark, accent, cfg.look.tint);
     }
     /// Without transparency in Windows there is nothing to blur.
@@ -1742,7 +1744,7 @@ impl App {
     }
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
     fn news(&self, full: bool) -> bool {
-        let (st, now) = (&self.st, Instant::now());
+        let (st, now) = (&self.st, Instant::now() + self.motion.farewell());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));

@@ -54,6 +54,8 @@ choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 // How windows are minimised: as Windows does it, poured into their icons, shrinking into them, or turning as in a drain.
 choice!(Minimise { Windows, Mac, Shrink, Swirl });
+// How a closed window goes: as Windows does it, fading, or falling to dust.
+choice!(Closing { Windows, Fade, Dust });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
@@ -187,8 +189,9 @@ pub struct Look {
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub minimise: Minimise,
-    /// New windows come out of their icons, and closed ones fade.
+    /// New windows come out of their icons.
     pub opening: bool,
+    pub closing: Closing,
     pub marquee: bool,
     pub album_colour: bool,
 }
@@ -357,6 +360,7 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             minimise: Minimise::Mac,
             opening: true,
+            closing: Closing::Dust,
             marquee: true,
             album_colour: true,
         }
